@@ -216,6 +216,7 @@ pub fn draw_help(s: State, mut v: tui.View<Msg>) {
         v.text("o              sort: recently added, name, year, server order (cycles)", .{})
         v.text("enter          details of the item (esc goes back)", .{})
         v.text("g              download the marked items (asks first)", .{})
+        v.text("L              sign out and quit (asks first)", .{})
         v.text("→ ←            open / close a series (space on a series marks its episodes)", .{})
         v.text("tab            downloads page: x cancel file, r retry failed", .{})
         v.text("s              settings: download folder", .{})
@@ -349,9 +350,11 @@ pub fn on_key(mut s: State, ev: terminal.Event, cmds: std.sync.Sink<Command>) ->
         // The quit question takes every key: y quits, anything else cancels.
         if s.confirm {
             if code == 'y' || code == 'Y' {
+                s.sign_out = s.sign_out_ask
                 return .Quit
             }
             s.confirm = false
+            s.sign_out_ask = false
             s.notice = ""
             return .Redraw
         }
@@ -487,6 +490,9 @@ pub fn on_key(mut s: State, ev: terminal.Event, cmds: std.sync.Sink<Command>) ->
                     s.open[h] = false
                 }
             }
+        } else if code == 'L' {
+            // Sign out asks first, then quits; the session ends after the screen closes.
+            let _ = ask_sign_out(mut s)
         } else if code == 'a' {
             let vis = State.visible(s)
             let targets: Vec<u64> = []
@@ -669,6 +675,7 @@ pub fn slash_commands() -> Vec<str> {
     names.push("/sort".clone())
     names.push("/playlists".clone())
     names.push("/help".clone())
+    names.push("/logout".clone())
     names.push("/quit".clone())
     names
 }
@@ -685,6 +692,8 @@ pub fn command_help(name: str) -> str {
         "playlists are rows: search or scroll to them"
     } else if name == "/help" {
         "show the keys and commands"
+    } else if name == "/logout" {
+        "end the session on the server and quit (asks first, key L)"
     } else {
         "quit (asks first)"
     }
@@ -701,7 +710,15 @@ pub fn common_prefix(items: Vec<str>) -> str {
     p
 }
 
-/// Runs one slash command: /search <text>, /clear, /sort, /playlists, /help, /quit.
+/// Asks before signing out: a yes quits the screen, and the caller then ends the session.
+pub fn ask_sign_out(mut s: State) -> tui.Action {
+    s.confirm = true
+    s.sign_out_ask = true
+    s.notice = "sign out and quit? y = yes, any other key = no"
+    tui.Action.Redraw
+}
+
+/// Runs one slash command: /search <text>, /clear, /sort, /playlists, /help, /logout, /quit.
 pub fn run_command(mut s: State, line: str) -> tui.Action {
     let parts = line.trim().split(" ")
     let cmd = parts[0].clone()
@@ -709,6 +726,9 @@ pub fn run_command(mut s: State, line: str) -> tui.Action {
         s.confirm = true
         s.notice = "quit? y = yes, any other key = no"
         return tui.Action.Redraw
+    }
+    if cmd == "/logout" {
+        return ask_sign_out(mut s)
     }
     if cmd == "/clear" {
         s.query = ""

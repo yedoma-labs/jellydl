@@ -37,12 +37,12 @@ test "sizes and remaining time read well" {
 test "tab completion shares the longest common prefix" {
     assert common_prefix(["/search", "/sort"]) == "/s"
     assert common_prefix(["/playlists"]) == "/playlists"
-    assert slash_commands().len() == 6
+    assert slash_commands().len() == 7
 }
 
 test "suggestions follow the typed command name" {
     assert suggestions("/s") == ["/search", "/sort"]
-    assert suggestions("/").len() == 6
+    assert suggestions("/").len() == 7
     assert suggestions("/search text").len() == 0
     assert suggestions("hello").len() == 0
 }

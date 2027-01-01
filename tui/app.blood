@@ -44,6 +44,10 @@ pub struct State {
     pub log: Vec<str>,
     /// True while the "quit? y/n" question is open.
     pub confirm: bool,
+    /// The pending question is about signing out: a yes quits and then ends the session.
+    pub sign_out_ask: bool,
+    /// Set when the user confirmed a sign-out; the caller ends the session after the screen closes.
+    pub sign_out: bool,
     /// Speed of the running file in bytes per second, from the last two progress reports of that file.
     pub speed: u64,
     pub prev_at: i64,
@@ -173,7 +177,7 @@ pub fn State.new(move items: Vec<jellydl.jellyfin.Item>, move done: Vec<bool>) -
             }
         }
     }
-    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0, query: "", input: "", typing: false, notice: "", page: 0, log: [], confirm: false, speed: 0, prev_at: 0, prev_got: 0, prev_index: 0, batch_total: 0, batch_done: 0, ask_start: false, retry: [], server: "", root: "", editing: false, sort: 0, watched: watched, detail: 0, suggest: 0, open: open, parent: parent, under: under }
+    State { items: items, marked: marked, done: done, sign_out_ask: false, sign_out: false, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0, query: "", input: "", typing: false, notice: "", page: 0, log: [], confirm: false, speed: 0, prev_at: 0, prev_got: 0, prev_index: 0, batch_total: 0, batch_done: 0, ask_start: false, retry: [], server: "", root: "", editing: false, sort: 0, watched: watched, detail: 0, suggest: 0, open: open, parent: parent, under: under }
 }
 
 /// ASCII lowercase. Other bytes are kept as they are.
