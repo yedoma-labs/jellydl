@@ -38,11 +38,28 @@ pub fn libraries(s: Session, device_id: str) -> ItemPage needs { http.Client } f
 
 /// Items below `parent` of the given Jellyfin item types (comma separated),
 /// recursively. An empty `search` lists everything.
+/// Items are fetched in pages of 500: a whole library with media sizes is larger than the
+/// client's response limit in one reply.
 pub fn children(s: Session, device_id: str, parent: str, types: str, search: str) -> ItemPage needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
     let term = if search.is_empty() { "" } else { "&searchTerm=${query_escape(search)}" }
     let scope = if parent.is_empty() { "" } else { "&ParentId=${query_escape(parent)}" }
-    let path = "/Items?userId=${s.user_id}$scope&Recursive=true&IncludeItemTypes=$types&SortBy=SortName&Fields=MediaSources$term"
-    get_json<ItemPage>(s, path, device_id)?
+    let all: Vec<Item> = []
+    let start: u64 = 0
+    let total: u64 = 0
+    loop {
+        let path = "/Items?userId=${s.user_id}$scope&Recursive=true&IncludeItemTypes=$types&SortBy=SortName&Fields=MediaSources&StartIndex=$start&Limit=500$term"
+        let page = get_json<ItemPage>(s, path, device_id)?
+        total = page.total
+        let got: u64 = page.items.len()
+        for it in move page.items {
+            all.push(move it)
+        }
+        start = start + got
+        if got == 0 || start >= total {
+            break ()
+        }
+    }
+    ItemPage { items: all, total }
 }
 
 /// One item by id.
