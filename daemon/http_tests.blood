@@ -27,5 +27,8 @@ test "route_reply serves the page, ping and status" {
 test "route_reply defers the JSON API and rejects non-GET and unknown paths" {
     assert route_reply("GET", "/api/libraries", 1) == .None
     assert route_reply("POST", "/api/status", 1) is .Some((405u16, _, _))
+    assert route_reply("POST", "/api/download?id=x", 1) == .None
+    assert route_reply("POST", "/api/mark?id=x", 1) == .None
+    assert route_reply("PUT", "/api/download?id=x", 1) is .Some((405u16, _, _))
     assert route_reply("GET", "/nope", 1) is .Some((404u16, _, _))
 }

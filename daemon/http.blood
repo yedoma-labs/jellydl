@@ -97,34 +97,236 @@ fn percent_decode(s: str) -> str {
 /// The web interface: a single page that talks to this adapter's `/api/*` routes.
 pub const INDEX: str = """
 <!doctype html>
-<html lang="de"><head><meta charset="utf-8"><title>jellydl</title>
-<style>body{font-family:system-ui;margin:2rem;max-width:60rem}li{margin:.3rem 0}.err{color:#b00}</style></head>
-<body><h1>jellydl</h1><p id="status">…</p>
-<label>Suche <input id="q" size="40"><button id="go">Suchen</button></label>
-<ul id="items"></ul><p id="err" class="err"></p>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>jellydl</title>
+<style>
+:root{--bg:#14161c;--panel:#1e2129;--panel2:#262a35;--text:#e8eaf0;--muted:#9aa3b5;--accent:#7c8cf8;--accent2:#4cc38a;--warn:#e0b341;--err:#e05c5c;--line:#343947}
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:1.2rem;max-width:72rem;margin-inline:auto}
+header{display:flex;flex-wrap:wrap;gap:.6rem 1.2rem;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:.8rem}
+h1{margin:0;font-size:1.5rem}header .meta{color:var(--muted);font-size:.9rem}
+nav{display:flex;gap:.4rem;margin:1rem 0;flex-wrap:wrap}
+nav button{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:.45rem 1rem;cursor:pointer}
+nav button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.toolbar{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.6rem 0}
+input,select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:.45rem;padding:.45rem .6rem}
+button{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:.45rem;padding:.45rem .75rem;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+button.ok{background:#1f3d2e;border-color:var(--accent2);color:#bff0d4}
+button:disabled{opacity:.5;cursor:default}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:.7rem;padding:.7rem .9rem;margin:.5rem 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:.7rem}
+.item{display:flex;flex-direction:column;gap:.35rem}
+.item .name{font-weight:600;font-size:1.02rem;word-break:break-word}
+.item .sub{color:var(--muted);font-size:.85rem}
+.badge{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:.05rem .5rem;font-size:.75rem;color:var(--muted)}
+.badge.done{background:#1f3d2e;color:#bff0d4;border-color:var(--accent2)}
+.row{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.4rem}
+.row button{padding:.35rem .6rem;font-size:.85rem}
+.bar{height:.55rem;background:var(--panel2);border-radius:999px;overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--accent)}
+.bar>i.err{background:var(--err)}.bar>i.done{background:var(--accent2)}
+.err{color:var(--err)}.warn{color:var(--warn)}.muted{color:var(--muted)}
+#crumbs{color:var(--muted)}#crumbs button{padding:.2rem .5rem}
+h2{margin:1.2rem 0 .5rem;font-size:1.15rem}
+</style></head>
+<body>
+<header><h1>jellydl</h1><span class="meta" id="meta">Daemon wird geladen …</span></header>
+<nav>
+<button data-view="browse" class="on">Stöbern</button>
+<button data-view="search">Suche</button>
+<button data-view="playlists">Playlists</button>
+<button data-view="watch">Warteschlange</button>
+<button data-view="jobs">Downloads</button>
+</nav>
+<p id="err" class="err"></p>
+<section id="view-browse">
+<div class="toolbar">
+<select id="sort"><option value="name">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="year">Jahr (neu zuerst)</option><option value="size">Größe</option><option value="kind">Typ</option><option value="added">Neu hinzugefügt</option></select>
+<label><input type="checkbox" id="only_new"> nur noch nicht heruntergeladen</label>
+<label><input type="checkbox" id="only_done"> nur heruntergeladene</label>
+<select id="kind_filter"><option value="">Alle Typen</option><option>Movie</option><option>Series</option><option>Episode</option><option>Audio</option><option>MusicAlbum</option><option>Playlist</option></select>
+</div>
+<p id="crumbs"></p>
+<div class="grid" id="browse"></div>
+</section>
+<section id="view-search" hidden>
+<div class="toolbar"><input id="q" size="42" placeholder="Titel suchen …"><button id="go" class="primary">Suchen</button></div>
+<div class="grid" id="search"></div>
+</section>
+<section id="view-playlists" hidden><div class="grid" id="playlists"></div></section>
+<section id="view-watch" hidden>
+<p class="muted">Container, die <code>jellydl sync</code> regelmäßig abarbeitet. Zum Hinzufügen: bei einer Serie oder einem Album „Beobachten“ wählen.</p>
+<div class="toolbar"><button id="sync_now" class="primary">Jetzt synchronisieren</button></div>
+<div class="grid" id="watch"></div>
+</section>
+<section id="view-jobs" hidden>
+<p class="muted">Downloads laufen im Daemon weiter, auch wenn diese Seite geschlossen wird. Ein heruntergeladenes Item wird erst nach der fertigen Datei im Ledger markiert.</p>
+<div id="jobs"></div>
+</section>
 <script>
-async function get(p){const r=await fetch(p);const t=await r.text();let j;try{j=JSON.parse(t)}catch(e){}if(!r.ok)throw new Error(t||r.status);return j}
-function render(items){document.getElementById("items").innerHTML=(items||[]).map(function(i){return "<li>"+(i.downloaded?"✓":" ")+" "+i.kind+" "+i.name+" <code>"+i.id+"</code></li>"}).join("")}
-document.getElementById("go").onclick=async function(){try{document.getElementById("err").textContent="";render(await get("/api/search?term="+encodeURIComponent(document.getElementById("q").value)))}catch(e){document.getElementById("err").textContent=e.message}};
-(async function(){try{const s=await get("/api/status");document.getElementById("status").textContent="Daemon: running version="+s.version+" pid="+s.pid;render(await get("/api/libraries"))}catch(e){document.getElementById("status").textContent="Daemon nicht erreichbar";document.getElementById("err").textContent=e.message}})();
+var view="browse", crumb=[], cur=[], jobsTimer=null;
+function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
+function fmtSize(n){if(!n)return "";var u=["B","KiB","MiB","GiB"];while(n>=1024&&u.length>1){n=Math.round(n/102.4)/10;u.shift()}return n+" "+u[0]}
+function fail(e){document.getElementById("err").textContent=e.message||String(e)}
+function clearErr(){document.getElementById("err").textContent=""}
+async function req(p,method){var r=await fetch(p,{method:method||"GET"});var t=await r.text();var j;try{j=JSON.parse(t)}catch(e){}if(!r.ok)throw new Error((j&&j.error)||("HTTP "+r.status));return j}
+function post(p){return req(p,"POST")}
+function badge(i){return '<span class="badge'+(i.downloaded?" done":"")+'">'+(i.downloaded?"✓ heruntergeladen":"nicht geladen")+'</span>'}
+function sub(i){var parts=[];if(i.series)parts.push(i.series);if(i.season!=null&&i.number!=null)parts.push("S"+String(i.season).padStart(2,"0")+"E"+String(i.number).padStart(2,"0"));else if(i.year!=null)parts.push(i.year);if(i.size)parts.push(fmtSize(i.size));if(i.added)parts.push("hinzugefügt "+i.added.slice(0,10));return parts.join(" · ")}
+function actions(i,extra){
+  var html='<div class="row"><button class="primary" data-act="dl" data-id="'+esc(i.id)+'">⬇ Herunterladen</button>';
+  html+= i.downloaded ? '<button data-act="unmark" data-id="'+esc(i.id)+'">Abwählen</button>' : '<button data-act="mark" data-id="'+esc(i.id)+'">Markieren</button>';
+  if(extra)html+=extra;
+  return html+'</div>';
+}
+function card(i,extra){
+  return '<div class="card item"><div><span class="badge">'+esc(i.kind)+'</span> '+badge(i)+'</div><div class="name">'+esc(i.name)+'</div><div class="sub">'+esc(sub(i))+'</div>'+actions(i,extra)+'</div>';
+}
+function sorted(items){
+  var out=items.slice();
+  var key=document.getElementById("sort").value, kf=document.getElementById("kind_filter").value;
+  if(kf)out=out.filter(function(i){return i.kind===kf});
+  if(document.getElementById("only_new").checked)out=out.filter(function(i){return !i.downloaded});
+  if(document.getElementById("only_done").checked)out=out.filter(function(i){return i.downloaded});
+  function year(i){return i.year||0}
+  function size(i){return i.size||0}
+  out.sort(function(a,b){
+    if(key==="name_desc")return b.name.localeCompare(a.name);
+    if(key==="year")return year(b)-year(a);
+    if(key==="size")return size(b)-size(a);
+    if(key==="kind")return a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name);
+    if(key==="added")return String(b.added||"").localeCompare(String(a.added||""));
+    return a.name.localeCompare(b.name);
+  });
+  return out;
+}
+function renderInto(el,items,extraFn){
+  if(!items||!items.length){el.innerHTML='<p class="muted">Nichts gefunden.</p>';return}
+  el.innerHTML=sorted(items).map(function(i){return card(i,extraFn?extraFn(i):"")}).join("");
+}
+function refreshBrowse(){
+  var el=document.getElementById("browse"), base=crumb.length?"/api/children?parent="+encodeURIComponent(crumb[crumb.length-1].id):"/api/libraries";
+  el.innerHTML='<p class="muted">Lade …</p>';
+  req(base).then(function(items){cur=items;renderBrowse()}).catch(fail);
+}
+function renderBrowse(){
+  var extra=function(i){
+    if(i.kind==="Series"||i.kind==="MusicAlbum"||i.kind==="Movie"||i.kind==="Episode"||i.kind==="Audio")return '<button data-act="watch" data-id="'+esc(i.id)+'">Beobachten</button>';
+    if(i.kind==="Playlist")return '<button data-act="open" data-id="'+esc(i.id)+'">Ansehen</button>';
+    return '<button data-act="open" data-id="'+esc(i.id)+'">Öffnen</button>';
+  };
+  renderInto(document.getElementById("browse"),cur,extra);
+  document.getElementById("crumbs").innerHTML=crumb.map(function(c,idx){
+    return '<button data-crumb="'+idx+'">'+esc(c.name)+'</button> › ';
+  }).join(" ");
+}
+function refreshPlaylists(){
+  var el=document.getElementById("playlists");el.innerHTML='<p class="muted">Lade …</p>';
+  req("/api/playlists").then(function(items){
+    el.innerHTML=items.map(function(i){
+      return '<div class="card item"><div><span class="badge">'+esc(i.kind)+'</span> '+badge(i)+'</div><div class="name">'+esc(i.name)+'</div><div class="sub">'+esc(sub(i))+'</div>'+actions(i,'<button data-act="open" data-id="'+esc(i.id)+'">Ansehen</button>')+'</div>';
+    }).join("")||'<p class="muted">Keine Playlists.</p>';
+  }).catch(fail);
+}
+function refreshWatch(){
+  var el=document.getElementById("watch");el.innerHTML='<p class="muted">Lade …</p>';
+  req("/api/watched").then(function(d){
+    if(!d.watched||!d.watched.length){el.innerHTML='<p class="muted">Die Warteschlange ist leer.</p>';return}
+    el.innerHTML=d.watched.map(function(id){
+      return '<div class="card item"><div class="name"><code>'+esc(id)+'</code></div><div class="row"><button class="primary" data-act="dl" data-id="'+esc(id)+'">⬇ Jetzt laden</button><button data-act="unwatch" data-id="'+esc(id)+'">Entfernen</button></div></div>';
+    }).join("");
+  }).catch(fail);
+}
+function renderJobs(jobs){
+  var el=document.getElementById("jobs");
+  if(!jobs||!jobs.length){el.innerHTML='<p class="muted">Noch keine Downloads in dieser Daemon-Sitzung.</p>';return}
+  el.innerHTML=jobs.map(function(j){
+    var pct=j.total?Math.round(100*j.done/j.total):0;
+    var cls=j.state==="error"?"err":(j.state==="done"?"done":"");
+    var label={queued:"wartet",running:"läuft",done:"fertig",error:"Fehler"}[j.state]||j.state;
+    return '<div class="card"><div style="display:flex;justify-content:space-between;gap:1rem"><b>'+esc(j.label)+'</b><span class="badge '+cls+'">'+label+'</span></div>'+
+      '<div class="sub muted">'+j.done+' von '+j.total+' Dateien'+(j.skipped?' · '+j.skipped+' schon da':'')+(j.current?' · aktuell: '+esc(j.current):'')+(j.total_bytes?' · '+fmtSize(j.bytes)+' von '+fmtSize(j.total_bytes):'')+'</div>'+
+      '<div class="bar" style="margin-top:.5rem"><i class="'+cls+'" style="width:'+pct+'%"></i></div>'+
+      (j.error?'<div class="err">'+esc(j.error)+'</div>':'')+'</div>';
+  }).join("");
+}
+function pollJobs(){
+  req("/api/jobs").then(function(jobs){
+    renderJobs(jobs);
+    var busy=jobs.some(function(j){return j.state==="queued"||j.state==="running"});
+    if(busy){if(!jobsTimer)jobsTimer=setInterval(pollJobs,2000)}
+    else if(jobsTimer){clearInterval(jobsTimer);jobsTimer=null;refreshBrowse()}
+  }).catch(function(){});
+}
+function show(v){
+  view=v;
+  document.querySelectorAll("nav button").forEach(function(b){b.classList.toggle("on",b.dataset.view===v)});
+  ["browse","search","playlists","watch","jobs"].forEach(function(x){document.getElementById("view-"+x).hidden=x!==v});
+  if(v==="playlists")refreshPlaylists();
+  if(v==="watch")refreshWatch();
+  if(v==="jobs")pollJobs();
+}
+document.querySelectorAll("nav button").forEach(function(b){b.onclick=function(){show(b.dataset.view)}});
+document.getElementById("sort").onchange=renderBrowse;
+document.getElementById("kind_filter").onchange=renderBrowse;
+document.getElementById("only_new").onchange=renderBrowse;
+document.getElementById("only_done").onchange=renderBrowse;
+document.getElementById("go").onclick=function(){
+  var term=document.getElementById("q").value.trim();if(!term)return;
+  clearErr();document.getElementById("search").innerHTML='<p class="muted">Suche …</p>';
+  req("/api/search?term="+encodeURIComponent(term)).then(function(items){cur=items;renderInto(document.getElementById("search"),cur,function(i){return '<button data-act="watch" data-id="'+esc(i.id)+'">Beobachten</button>'})}).catch(fail);
+};
+document.getElementById("q").addEventListener("keydown",function(e){if(e.key==="Enter")document.getElementById("go").click()});
+document.getElementById("sync_now").onclick=function(){clearErr();post("/api/sync").then(function(r){pollJobs();show("jobs")}).catch(fail)};
+document.getElementById("crumbs").addEventListener("click",function(e){
+  var b=e.target.closest("[data-crumb]");if(!b)return;
+  crumb=crumb.slice(0,Number(b.dataset.crumb)+1);refreshBrowse();
+});
+document.body.addEventListener("click",function(e){
+  var b=e.target.closest("[data-act]");if(!b)return;
+  var id=b.dataset.id, act=b.dataset.act;
+  clearErr();
+  if(act==="open"){
+    req("/api/children?parent="+encodeURIComponent(id)).then(function(items){crumb.push({id:id,name:b.closest(".item")?b.closest(".item").querySelector(".name").textContent:id});cur=items;renderBrowse();window.scrollTo(0,0)}).catch(function(err){if(String(err).indexOf("404")>=0){req("/api/playlist/"+encodeURIComponent(id)).then(function(items){crumb.push({id:id,name:"Playlist"});cur=items;renderBrowse()}).catch(fail)}else fail(err)});
+  }else if(act==="dl"){
+    post("/api/download?id="+encodeURIComponent(id)).then(function(){show("jobs")}).catch(fail);
+  }else if(act==="mark"||act==="unmark"){
+    post("/api/"+act+"?id="+encodeURIComponent(id)).then(function(){refreshBrowse()}).catch(fail);
+  }else if(act==="watch"){
+    post("/api/watch?id="+encodeURIComponent(id)).then(function(){refreshWatch()}).catch(fail);
+  }else if(act==="unwatch"){
+    post("/api/unwatch?id="+encodeURIComponent(id)).then(refreshWatch).catch(fail);
+  }
+});
+(async function(){
+  try{
+    var s=await req("/api/status"), c=await req("/api/config");
+    document.getElementById("meta").textContent="Daemon: running · version "+s.version+" · pid "+s.pid+" · "+(c.signed_in?"angemeldet bei "+c.server:"nicht angemeldet")+" · root "+(c.root||"—");
+    refreshBrowse();
+  }catch(e){document.getElementById("meta").textContent="Daemon nicht erreichbar";fail(e)}
+})();
 </script></body></html>
 """
 
 /// Replies that need no config or server: the page, ping and status. `None` means the path is
 /// handled by the JSON API in `api_reply` (or is unknown, which `api_reply` answers as 404).
 pub fn route_reply(method: str, target: str, pid: u32) -> Option<(u16, str, str)> {
-    if method != "GET" {
-        return .Some((405u16, "application/json", "{\"error\":\"method not allowed\"}"))
-    }
     let path = path_of(target)
-    if path == "/" {
-        .Some((200u16, "text/html; charset=utf-8", INDEX))
-    } else if path == "/api/ping" {
-        .Some((200u16, "application/json", "{\"pong\":true}"))
-    } else if path == "/api/status" {
-        .Some((200u16, "application/json", "{\"status\":\"running\",\"version\":${json_escape(jellydl.daemon.VERSION)},\"pid\":$pid}"))
-    } else if path.starts_with("/api/") {
+    if path == "/" || path == "/api/ping" || path == "/api/status" {
+        if method != "GET" {
+            return .Some((405u16, "application/json", "{\"error\":\"method not allowed\"}"))
+        }
+        if path == "/" {
+            .Some((200u16, "text/html; charset=utf-8", INDEX))
+        } else if path == "/api/ping" {
+            .Some((200u16, "application/json", "{\"pong\":true}"))
+        } else {
+            .Some((200u16, "application/json", "{\"status\":\"running\",\"version\":${json_escape(jellydl.daemon.VERSION)},\"pid\":$pid}"))
+        }
+    } else if path.starts_with("/api/") && (method == "GET" || method == "POST") {
         .None
+    } else if path.starts_with("/api/") {
+        .Some((405u16, "application/json", "{\"error\":\"method not allowed\"}"))
     } else {
         .Some((404u16, "application/json", "{\"error\":\"not found\"}"))
     }
@@ -149,9 +351,24 @@ fn bad_gateway() -> (u16, str, str) {
 }
 
 /// One item as JSON, marked when the ledger already has it.
+fn item_size(item: jellydl.jellyfin.Item) -> u64 {
+    let total: u64 = 0
+    if item.media is .Some(sources) {
+        for m in sources { total = total + (m.size.clone() ?? 0) }
+    }
+    total
+}
+
+/// One item as JSON, marked when the ledger already has it. Browsing fields (year, size,
+/// series, season, number, added) ride along so the web UI can sort and label without
+/// extra requests.
 fn item_json(item: jellydl.jellyfin.Item, server: str, ledger: jellydl.core.Ledger) -> str {
-    let year = if item.year is .Some(y) { ",\"year\":$y" } else { "" }
-    "{\"id\":${json_escape(item.id.clone())},\"name\":${json_escape(item.name.clone())},\"kind\":${json_escape(item.kind.clone())}$year,\"downloaded\":${ledger.contains(server.clone(), item.id.clone())}}"
+    let year = if item.year is .Some(y) { ",\"year\":${y}" } else { "" }
+    let series = if item.series is .Some(v) { ",\"series\":${json_escape(v.clone())}" } else { "" }
+    let season = if item.season is .Some(v) { ",\"season\":${v}" } else { "" }
+    let number = if item.number is .Some(v) { ",\"number\":${v}" } else { "" }
+    let added = if item.added is .Some(v) { ",\"added\":${json_escape(v.clone())}" } else { "" }
+    "{\"id\":${json_escape(item.id.clone())},\"name\":${json_escape(item.name.clone())},\"kind\":${json_escape(item.kind.clone())}$year,\"size\":${item_size(item.clone())}$series$season$number$added,\"downloaded\":${ledger.contains(server.clone(), item.id.clone())}}"
 }
 
 fn items_json(items: Vec<jellydl.jellyfin.Item>, server: str, ledger: jellydl.core.Ledger) -> (u16, str, str) {
@@ -165,12 +382,19 @@ fn items_json(items: Vec<jellydl.jellyfin.Item>, server: str, ledger: jellydl.co
 }
 
 /// The JSON API: everything under `/api/` that touches config, ledger, watch list or Jellyfin.
-/// GET only; non-GET and unknown paths are answered by `route_reply` before this runs.
-pub fn api_reply(method: str, target: str, dir: str, pid: u32) -> (u16, str, str) needs { std.sys.Fs, http.Client } {
+/// GET reads; POST writes (mark, unmark, watch, unwatch, download, sync). Other methods and
+/// unknown paths are answered by `route_reply` before this runs.
+pub fn api_reply(method: str, target: str, dir: str, pid: u32, store: std.sync.Shared<std.sync.Mutex<Vec<jellydl.daemon.jobs.JobRec>>>) -> (u16, str, str) needs { std.sys.Fs, http.Client } {
     if route_reply(method.clone(), target.clone(), pid) is .Some(r) {
         return r
     }
     let path = path_of(target.clone())
+    if method == "POST" {
+        return post_reply(path.clone(), target.clone(), dir.clone(), store)
+    }
+    if path == "/api/jobs" {
+        return (200u16, "application/json", jellydl.daemon.jobs.jobs_json(store))
+    }
     if path == "/api/config" {
         try {
             let c = jellydl.store.load_config(dir.clone())?
@@ -220,6 +444,14 @@ pub fn api_reply(method: str, target: str, dir: str, pid: u32) -> (u16, str, str
             } else {
                 items_json(jellydl.jellyfin.children(session.clone(), device_id.clone(), "", "Movie,Series,Episode,Audio,MusicAlbum", term)?.items, server.clone(), ledger)
             }
+        } else if path == "/api/children" {
+            let query = if target.contains("?") { sub(target.clone(), path.len() + 1, target.len()) } else { "" }
+            let parent = query_param(query, "parent")
+            if parent == "" {
+                (400u16, "application/json", "{\"error\":\"missing query parameter: parent\"}")
+            } else {
+                items_json(jellydl.jellyfin.children(session.clone(), device_id.clone(), parent, "Movie,Series,Episode,Audio,MusicAlbum,Playlist", query_param(query, "search"))?.items, server.clone(), ledger)
+            }
         } else if path.starts_with("/api/item/") {
             let item = jellydl.jellyfin.item(session.clone(), device_id.clone(), sub(path.clone(), 10, path.len()))?
             (200u16, "application/json", item_json(item, server.clone(), ledger))
@@ -233,12 +465,74 @@ pub fn api_reply(method: str, target: str, dir: str, pid: u32) -> (u16, str, str
     }
 }
 
+
+/// Writes behind POST, with the request parameters in the query string (no request body,
+/// so a plain form or `curl -X POST` is enough). Downloads only enqueue jobs; the HTTP
+/// loop runs them, which keeps a slow transfer from blocking the answer.
+fn post_reply(path: str, target: str, dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<jellydl.daemon.jobs.JobRec>>>) -> (u16, str, str) needs { std.sys.Fs, http.Client } {
+    let query = if target.contains("?") { sub(target.clone(), path.len() + 1, target.len()) } else { "" }
+    let id = query_param(query, "id")
+    if path == "/api/mark" || path == "/api/unmark" {
+        if id == "" { return (400u16, "application/json", "{\"error\":\"missing query parameter: id\"}") }
+        let (no_session, server, _token, _user_id, _device_id) = session_fields(dir.clone())
+        if no_session { return unauthorised() }
+        return try {
+            let ledger = jellydl.store.load_ledger(dir.clone())?
+            if path == "/api/mark" { ledger.mark(server.clone(), id.clone()) } else { ledger.unmark(server.clone(), id.clone()) }
+            jellydl.store.save_ledger(dir.clone(), ledger)?
+            (200u16, "application/json", "{\"ok\":true,\"id\":${json_escape(id.clone())}}")
+        } catch { _ => (500u16, "application/json", "{\"error\":\"the ledger could not be written\"}") }
+    }
+    if path == "/api/watch" || path == "/api/unwatch" {
+        if id == "" { return (400u16, "application/json", "{\"error\":\"missing query parameter: id\"}") }
+        return try {
+            let ids = jellydl.store.load_watch(dir.clone())?
+            let out: Vec<str> = []
+            for x in ids { if path != "/api/watch" || x != id { if path != "/api/unwatch" || x != id { out.push(x.clone()) } } }
+            if path == "/api/watch" && !out.contains(id.clone()) { out.push(id.clone()) }
+            jellydl.store.save_watch(dir.clone(), out)?
+            (200u16, "application/json", "{\"ok\":true,\"id\":${json_escape(id.clone())}}")
+        } catch { _ => (500u16, "application/json", "{\"error\":\"the watch list could not be written\"}") }
+    }
+    if path == "/api/download" || path == "/api/sync" {
+        if path == "/api/download" && id == "" { return (400u16, "application/json", "{\"error\":\"missing query parameter: id\"}") }
+        let (no_session, server, token, user_id, device_id) = session_fields(dir.clone())
+        if no_session { return unauthorised() }
+        let session = jellydl.jellyfin.Session { base: server.clone(), token: token.clone(), user_id: user_id.clone() }
+        let force = query_param(query, "force") == "1"
+        return try {
+            let wanted: Vec<str> = if path == "/api/sync" { jellydl.store.load_watch(dir.clone())? } else { [id.clone()] }
+            let files: Vec<str> = []
+            let label = ""
+            for want in wanted {
+                let item = jellydl.jellyfin.item(session.clone(), device_id.clone(), want.clone())?
+                if label == "" { label = item.name.clone() }
+                if jellydl.jellyfin.is_file_item(item.kind.clone()) {
+                    files.push(item.id.clone())
+                } else if item.kind == "Playlist" {
+                    for entry in jellydl.jellyfin.playlist_items(session.clone(), device_id.clone(), want.clone())?.items {
+                        if jellydl.jellyfin.is_file_item(entry.kind.clone()) { files.push(entry.id.clone()) }
+                    }
+                } else {
+                    for entry in jellydl.jellyfin.children(session.clone(), device_id.clone(), want.clone(), jellydl.jellyfin.DOWNLOAD_TYPES, "")?.items {
+                        files.push(entry.id.clone())
+                    }
+                }
+            }
+            if files.len() == 0 { return (400u16, "application/json", "{\"error\":\"nothing downloadable here\"}") }
+            let job_id = jellydl.daemon.jobs.enqueue(store, if path == "/api/sync" { "sync" } else { label.clone() }, files, force)
+            (202u16, "application/json", "{\"job\":$job_id,\"files\":${files.len()}}")
+        } catch { _ => bad_gateway() }
+    }
+    (404u16, "application/json", "{\"error\":\"not found\"}")
+}
+
 fn reason(status: u16) -> str {
     if status == 200u16 { "OK" } else if status == 400u16 { "Bad Request" } else if status == 401u16 { "Unauthorized" } else if status == 404u16 { "Not Found" } else if status == 405u16 { "Method Not Allowed" } else if status == 502u16 { "Bad Gateway" } else { "Internal Server Error" }
 }
 
 /// Answers one HTTP connection and closes it. A broken request ends only its own connection.
-fn serve_http_one(move client: std.os.Fd, dir: str, pid: u32) needs { std.sys.Net, std.sys.Fs, http.Client } {
+fn serve_http_one(move client: std.os.Fd, dir: str, pid: u32, store: std.sync.Shared<std.sync.Mutex<Vec<jellydl.daemon.jobs.JobRec>>>) needs { std.sys.Net, std.sys.Fs, http.Client } {
     defer std.sys.Net.close_quiet(move client)
     let rx = std.bytes.Bytes.with_capacity(8192)
     let _ = try { std.sys.Net.recv_upto(client, mut rx, 8192)? } catch { _ => return () }
@@ -248,7 +542,7 @@ fn serve_http_one(move client: std.os.Fd, dir: str, pid: u32) needs { std.sys.Ne
     if parts.len() < 2 {
         return ()
     }
-    let (status, content_type, body) = api_reply(parts[0].clone(), parts[1].clone(), dir, pid)
+    let (status, content_type, body) = api_reply(parts[0].clone(), parts[1].clone(), dir, pid, store)
     let head = "HTTP/1.1 $status ${reason(status)}\r\nContent-Type: $content_type\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n"
     let _ = try { std.sys.Net.send(client, "$head$body")? } catch { _ => () }
 }
@@ -256,16 +550,19 @@ fn serve_http_one(move client: std.os.Fd, dir: str, pid: u32) needs { std.sys.Ne
 /// Serves the HTTP adapter on loopback until `stop` is set (by the socket loop on `shutdown`).
 /// Runs on the calling thread, which owns the HTTP client; it polls the listener with a short
 /// sleep instead of blocking in `accept`, so the flag is honoured promptly.
-pub fn serve_http(dir: str, port: u16, stop: std.sync.Shared<std.sync.Atomic<bool>>) needs { std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } fails { std.os.Errno } {
+pub fn serve_http(dir: str, port: u16, stop: std.sync.Shared<std.sync.Atomic<bool>>, store: std.sync.Shared<std.sync.Mutex<Vec<jellydl.daemon.jobs.JobRec>>>) needs { std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, http.Tls, std.sys.Poll, http.HostLookup } fails { std.os.Errno } {
     let listener = std.os.tcp_listen(http.LOOPBACK, port, 8)?
     // The accept below must actually be non-blocking, or the stop flag is never re-checked.
     let _ = try { std.os.fcntl_nonblocking(listener.borrow().raw_fd(), true)? } catch { std.os.Errno { .. } => () }
     defer std.sys.Net.close_quiet(move listener)
     loop {
         if stop.with({ a => std.sync.Atomic.load(a, .Acquire) }) { break }
+        // A queued download runs here, between accepts, on the thread that owns the
+        // HTTP client. The next request is answered when it finishes.
+        jellydl.daemon.jobs.run_next(dir.clone(), store)
         try {
             let client = std.os.accept_nonblocking(listener)?
-            serve_http_one(move client, dir.clone(), std.os.current_pid())
+            serve_http_one(move client, dir.clone(), std.os.current_pid(), store)
         } catch {
             std.os.Errno { .. } => std.time.sleep(std.time.millis(100))
         }
