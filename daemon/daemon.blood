@@ -35,9 +35,11 @@ pub fn serve_one(move client: std.os.Fd, pid: u32) -> bool needs { std.sys.Net }
     line != "shutdown"
 }
 
-/// Runs the daemon in the foreground until a client sends `shutdown`. A socket left over from
-/// a run that ended badly is replaced.
-pub fn serve(path: str) needs { std.sys.Net, std.os.Libc, std.sys.Fs } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+/// Runs the daemon in the foreground until a client sends `shutdown`. The socket loop runs
+/// forked beside the HTTP adapter (web interface and JSON API, on loopback only); a failed
+/// HTTP bind does not stop the socket door. A socket left over from a run that ended
+/// badly is replaced.
+pub fn serve(dir: str, path: str) needs { std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Clock, std.tasks.Tasks, http.Client } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
     // No leftover socket is fine: the listener below fails if the path is still in use.
     try {
         std.sys.Fs.remove(path.clone())?
@@ -45,10 +47,40 @@ pub fn serve(path: str) needs { std.sys.Net, std.os.Libc, std.sys.Fs } fails { s
         std.sys.IoError { .. } => ()
     }
     let listener = std.os.unix_listen_with_mode(path.clone(), 4, 384)?
+    let stop = std.sync.Shared.new_atomic(false)
+    // The listener is a linear Fd, so it travels into the fork through a Shared mutex.
+    let listener_cell = std.sync.Shared.new_mutex(Option.Some(move listener))
+    scope {
+        // The socket door runs forked: it only uses Net/Libc, so it is safe off the main
+        // thread, and it flips `stop` when a client sends `shutdown`.
+        let socket_task = fork { let cell = listener_cell.share(); let flag = stop.share(); serve_socket(cell, flag); std.sync.Shared.release_mutex_with(move cell) { move v => match move v { .Some(fd) => std.sys.Net.close_quiet(move fd), .None => () } }; std.sync.Shared.release_atomic(move flag) }
+        // The HTTP door runs on the calling thread, which owns the HTTP client (its TLS
+        // backend is not shareable). A failed HTTP bind must not stop the socket door.
+        try {
+            jellydl.daemon.http.serve_http(dir.clone(), jellydl.daemon.http.http_port(), stop)?
+        } catch {
+            std.os.Errno { .. } => ()
+        }
+        let _socket_done = std.tasks.Task.join(move socket_task)
+        // The forked socket loop consumed the listener; if it never started, close it here.
+        std.sync.Shared.release_mutex_with(move listener_cell) { move v => match move v { .Some(fd) => std.sys.Net.close_quiet(move fd), .None => () } }
+        std.sync.Shared.release_atomic(move stop)
+    }
+    // A clean stop removes the socket file, so the next start finds no leftover.
+    try {
+        std.sys.Fs.remove(path.clone())?
+    } catch {
+        std.sys.IoError { .. } => ()
+    }
+}
+
+/// The Unix-socket accept loop. Sets `stop` and returns when a client sends `shutdown`.
+fn serve_socket(cell: std.sync.Shared<std.sync.Mutex<Option<std.os.Fd>>>, stop: std.sync.Shared<std.sync.Atomic<bool>>) needs { std.sys.Net, std.os.Libc } {
+    let listener = std.sync.Shared.with_mutex(cell, { mut slot => slot.take() }) ?? return ()
     defer std.sys.Net.close_quiet(move listener)
     let running = true
     while running {
-        let client = std.os.unix_accept(listener)?
+        let client = try { std.os.unix_accept(listener)? } catch { std.os.Errno { .. } => continue }
         // A broken request ends only its own connection; the daemon keeps serving.
         running = try {
             serve_one(move client, std.os.current_pid())?
@@ -57,12 +89,7 @@ pub fn serve(path: str) needs { std.sys.Net, std.os.Libc, std.sys.Fs } fails { s
             std.Malformed { .. } => true,
         }
     }
-    // A clean stop removes the socket file, so the next start finds no leftover.
-    try {
-        std.sys.Fs.remove(path.clone())?
-    } catch {
-        std.sys.IoError { .. } => ()
-    }
+    stop.with { a => std.sync.Atomic.store(a, true, .Release) }
 }
 
 /// Sends one request line to a running daemon and returns its answer line.

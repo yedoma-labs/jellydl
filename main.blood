@@ -33,7 +33,7 @@ Commands:
   sync                              download new files of queued containers
   mark <id>... / unmark <id>...     record items as downloaded, or forget that
   status                            show server, root and counts
-  daemon                            run the background daemon in the foreground
+  daemon                            run the background daemon in the foreground (Unix socket + HTTP web interface on 127.0.0.1:$$JELLYDL_HTTP_PORT, default 8765)
   ask <command>                     send one line to the daemon and print its answer
   mcp                               serve the Model Context Protocol on stdin and stdout; tools ask the daemon
 
@@ -271,7 +271,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } {
                 if args.len() > 0 && args[0] == "daemon" {
                     let sock = jellydl.daemon.socket_path(dir.clone())
                     try {
-                        jellydl.daemon.serve(sock.clone())?
+                        jellydl.daemon.serve(dir.clone(), sock.clone())?
                     } catch {
                         std.os.Errno { .. } => {
                             status = report("the daemon cannot open its socket $sock. Check that $dir exists and that no other daemon runs (jellydl ask status)")

@@ -1,0 +1,31 @@
+namespace jellydl.daemon.http
+
+test "path_of drops the query string" {
+    assert path_of("/api/search?term=nimbus") == "/api/search"
+    assert path_of("/api/status") == "/api/status"
+}
+
+test "query_param decodes percent escapes and plus signs" {
+    assert query_param("term=star%20wars&x=1", "term") == "star wars"
+    assert query_param("term=a+b", "term") == "a b"
+    assert query_param("term=100%25", "term") == "100%"
+    assert query_param("x=1", "term") == ""
+}
+
+test "json_escape escapes quotes, backslashes and newlines" {
+    assert json_escape("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
+}
+
+test "route_reply serves the page, ping and status" {
+    let page = route_reply("GET", "/", 42)
+    assert page is .Some((200u16, _, _))
+    assert route_reply("GET", "/api/ping", 42) == .Some((200u16, "application/json", "{\"pong\":true}"))
+    let status = route_reply("GET", "/api/status", 42)
+    assert status is .Some((200u16, _, body)) && body.contains("\"pid\":42") && body.contains("\"version\":\"0.1.0\"")
+}
+
+test "route_reply defers the JSON API and rejects non-GET and unknown paths" {
+    assert route_reply("GET", "/api/libraries", 1) == .None
+    assert route_reply("POST", "/api/status", 1) is .Some((405u16, _, _))
+    assert route_reply("GET", "/nope", 1) is .Some((404u16, _, _))
+}
