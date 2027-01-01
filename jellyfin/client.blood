@@ -31,6 +31,13 @@ pub fn get_json<T: std.Json>(s: Session, path: str, device_id: str) -> T needs {
     http.Client.execute(req)?.filter_status_ok()?.json<T>()?
 }
 
+/// Ends the session on the server, so the token stops working there.
+pub fn logout(s: Session, device_id: str) -> () needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let req = http.ClientRequest.post("${s.base}/Sessions/Logout")
+        .with_header("Authorization", auth_header(device_id, s.token))?
+    let _ = http.Client.execute(req)?.filter_status_ok()?
+}
+
 /// Top-level libraries of the logged-in user ("Movies", "Shows", "Music").
 pub fn libraries(s: Session, device_id: str) -> ItemPage needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
     get_json<ItemPage>(s, "/Users/${s.user_id}/Views", device_id)?

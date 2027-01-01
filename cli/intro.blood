@@ -1,0 +1,100 @@
+/// The start-up animation in the style of the 1980s demo scene: the logo assembles out of noise,
+/// column by column, while a spinner turns under a bar. It runs for as long as the catalog loads.
+namespace jellydl.cli
+
+/// The logo in a five-row block font.
+pub fn logo_rows() -> Vec<str> {
+    let rows: Vec<str> = []
+    rows.push("    # ##### #     #     #   # ####  #    ")
+    rows.push("    # #     #     #      # #  #   # #    ")
+    rows.push("    # ####  #     #       #   #   # #    ")
+    rows.push("#   # #     #     #       #   #   # #    ")
+    rows.push(" ###  ##### ##### #####   #   ####  #####")
+    rows
+}
+
+/// Colour of a logo row: the yedoma labs primary in its dark-theme tone, shading from light to deep
+/// (true colour, Nordlicht tokens: primary #8fcbd3 down to #4e8692).
+pub fn row_color(r: u64) -> str {
+    if r == 0 { "38;2;143;203;211" } else if r == 1 { "38;2;126;188;197" } else if r == 2 { "38;2;110;170;180" } else if r == 3 { "38;2;94;152;163" } else { "38;2;78;134;146" }
+}
+
+/// The logo with the version and the project address next to it, for --help, --version and messages.
+pub fn banner() -> str needs { std.sys.Env } {
+    let rows = logo_rows()
+    let info: Vec<str> = []
+    info.push("")
+    info.push("  ${paint("1;38;2;246;240;229", "jellydl ${jellydl.VERSION}")}")
+    info.push("  ${paint("4;38;2;143;203;211", "https://github.com/yedoma-labs/jellydl")}")
+    info.push("")
+    info.push("  ${paint("38;2;179;171;152", "download Jellyfin media, resumable and never twice")}")
+    let out = ""
+    for r in 0..rows.len() {
+        let side = if r < info.len() { info[r].clone() } else { "" }
+        out = "$out${paint(row_color(r), rows[r].clone())}$side\n"
+    }
+    out
+}
+
+/// One frame of the assembling logo for a message: the logo columns settle from left to right out of
+/// coloured noise. Each frame after the first moves the cursor back up over the five logo rows.
+pub fn logo_frame(rows: Vec<str>, frame: u64, frames: u64, seed: u64) -> str needs { std.sys.Env } {
+    let out = if frame == 0 { "" } else { "\x1b[5A" }
+    let sweep = frame * 110 / frames
+    let noise = seed
+    for r in 0..rows.len() {
+        let width = rows[r].len()
+        // The settled columns are the ones left of the sweep; one colour run for them, one for the noise.
+        let settled: u64 = 0
+        for c in 0..width {
+            if c * 100 / width < sweep {
+                settled = c + 1
+            }
+        }
+        let fixed = if settled > 0 { paint(row_color(r), rows[r][0..settled].clone()) } else { "" }
+        let glyphs = ""
+        for _ in settled..width {
+            noise = next_noise(noise)
+            glyphs = if noise % 3 == 0 { "$glyphs#" } else if noise % 3 == 1 { "$glyphs+" } else { "$glyphs." }
+        }
+        let rest = if glyphs.len() > 0 { paint("38;2;133;128;113", glyphs) } else { "" }
+        out = "$out$fixed$rest\n"
+    }
+    out
+}
+
+/// One pseudo-random step. Keeps the state small so the arithmetic never overflows.
+pub fn next_noise(state: u64) -> u64 {
+    (state * 75 + 74) % 65537
+}
+
+/// Draws one frame: columns left of the sweep show the logo, the rest show noise.
+pub fn intro_frame(rows: Vec<str>, frame: u64, frames: u64, seed: u64) -> str needs { std.sys.Env } {
+    let out = "\x1b[H"
+    let sweep = frame * 110 / frames
+    let noise = seed
+    for r in 0..rows.len() {
+        let line = ""
+        let width = rows[r].len()
+        for c in 0..width {
+            noise = next_noise(noise)
+            let ch = rows[r][c..c + 1]
+            if c * 100 / width < sweep {
+                line = "$line$ch"
+            } else {
+                let glyph = if noise % 3 == 0 { "#" } else if noise % 3 == 1 { "+" } else { "." }
+                line = "$line$glyph"
+            }
+        }
+        out = "$out${paint("36", line)}\r\n"
+    }
+    let bar_width: u64 = 40
+    let filled = if frame * bar_width / frames > bar_width { bar_width } else { frame * bar_width / frames }
+    let bar = ""
+    for i in 0..bar_width {
+        bar = if i < filled { "$bar#" } else { "$bar-" }
+    }
+    let spin = if frame % 4 == 0 { "|" } else if frame % 4 == 1 { "/" } else if frame % 4 == 2 { "-" } else { "\\" }
+    out = "$out\r\n${paint("33", "  booting [$bar] $spin")}\r\n"
+    out
+}

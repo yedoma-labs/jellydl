@@ -12,14 +12,22 @@ pub fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
 }
 
 /// Wraps text in an ANSI color code. Returns the text unchanged when NO_COLOR is set or TERM is dumb.
-pub fn paint(code: str, text: str) -> str needs { std.sys.Env } {
+/// Whether colors and the animations that go with them are on: not when NO_COLOR is set or TERM is dumb.
+pub fn colors_on() -> bool needs { std.sys.Env } {
     if std.sys.Env.var("NO_COLOR") is .Some(_) {
-        return text.clone()
+        return false
     }
     if std.sys.Env.var("TERM") is .Some(term) {
         if term == "dumb" {
-            return text.clone()
+            return false
         }
+    }
+    true
+}
+
+pub fn paint(code: str, text: str) -> str needs { std.sys.Env } {
+    if !colors_on() {
+        return text.clone()
     }
     "\u{1b}[${code}m$text\u{1b}[0m"
 }
@@ -53,6 +61,36 @@ pub fn load_ctx(dir: str) -> Ctx needs { std.sys.Fs } fails { std.sys.IoError, s
 }
 
 /// Logs in and stores the token. The password comes from JELLYDL_PASSWORD or stdin and is not stored.
+/// Ends the session on the server and forgets the token here. The server address and user stay.
+/// If the server does not confirm the logout, the token is still forgotten here, and the message says so.
+pub fn logout(dir: str) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client } fails { std.sys.IoError, std.Malformed, AppError } {
+    let c = jellydl.store.load_config(dir.clone())?
+    if c.token.is_empty() {
+        say("not signed in")?
+        return ()
+    }
+    let ended = try {
+        jellydl.jellyfin.logout(jellydl.jellyfin.Session { base: c.server.clone(), token: c.token.clone(), user_id: c.user_id.clone() }, c.device_id.clone())?
+        true
+    } catch {
+        _ => false
+    }
+    jellydl.store.save_config(dir, jellydl.store.Config {
+        server: c.server.clone(),
+        user_id: c.user_id.clone(),
+        token: "",
+        device_id: c.device_id.clone(),
+        root: c.root.clone(),
+        allow_http: c.allow_http,
+        allow_private: c.allow_private,
+    })?
+    if ended {
+        say("signed out: the server has ended the session")?
+    } else {
+        say("signed out here, but the server did not confirm it, so its session may still be open")?
+    }
+}
+
 pub fn login(dir: str, server: str, user: str, home: str, password: str) -> () needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, http.Client, std.sys.Clock } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError } {
     let device = "jellydl-${std.time.wall_ns() % 1000000}"
     let s = jellydl.jellyfin.login(server.clone(), device.clone(), user, password)?

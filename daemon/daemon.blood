@@ -1,0 +1,85 @@
+/// The local daemon: one process that answers clients over a Unix socket. Only the owner can open
+/// the socket, because its file mode is 0600.
+namespace jellydl.daemon
+
+/// Socket file inside the config directory.
+pub fn socket_path(dir: str) -> str {
+    "$dir/daemon.sock"
+}
+
+/// Version of the daemon; a client with another version restarts it (see the update notes).
+pub const VERSION: str = "0.1.0"
+
+/// The answer to one request line. Requests are one line of text; answers are one line.
+pub fn answer(line: str, pid: u32) -> str {
+    let cmd = line.trim()
+    if cmd == "ping" {
+        "pong"
+    } else if cmd == "status" {
+        "running version=$VERSION pid=$pid"
+    } else if cmd == "shutdown" {
+        "bye"
+    } else {
+        "unknown command: $cmd"
+    }
+}
+
+/// Answers one connection and closes it. Returns false when the request was `shutdown`.
+pub fn serve_one(move client: std.os.Fd, pid: u32) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+    defer std.sys.Net.close_quiet(move client)
+    let rx = std.bytes.Bytes.with_capacity(512)
+    let _ = std.sys.Net.recv_upto(client, mut rx, 512)?
+    let line = rx.to_str()?.trim()
+    let reply = answer(line.clone(), pid)
+    std.sys.Net.send(client, "$reply\n")?
+    line != "shutdown"
+}
+
+/// Runs the daemon in the foreground until a client sends `shutdown`. A socket left over from
+/// a run that ended badly is replaced.
+pub fn serve(path: str) needs { std.sys.Net, std.os.Libc, std.sys.Fs } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+    // No leftover socket is fine: the listener below fails if the path is still in use.
+    try {
+        std.sys.Fs.remove(path.clone())?
+    } catch {
+        std.sys.IoError { .. } => ()
+    }
+    let listener = std.os.unix_listen_with_mode(path.clone(), 4, 384)?
+    defer std.sys.Net.close_quiet(move listener)
+    let running = true
+    while running {
+        let client = std.os.unix_accept(listener)?
+        // A broken request ends only its own connection; the daemon keeps serving.
+        running = try {
+            serve_one(move client, std.os.current_pid())?
+        } catch {
+            std.sys.IoError { .. } => true,
+            std.Malformed { .. } => true,
+        }
+    }
+    // A clean stop removes the socket file, so the next start finds no leftover.
+    try {
+        std.sys.Fs.remove(path.clone())?
+    } catch {
+        std.sys.IoError { .. } => ()
+    }
+}
+
+/// Sends one request line to a running daemon and returns its answer line.
+pub fn ask(path: str, line: str) -> str needs { std.sys.Net, std.os.Libc } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+    let fd = std.os.unix_connect(path)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, "$line\n")?
+    let rx = std.bytes.Bytes.with_capacity(512)
+    let _ = std.sys.Net.recv_upto(fd, mut rx, 512)?
+    rx.to_str()?.trim()
+}
+
+/// One line for the screen: whether a daemon answers on its socket, and which one.
+pub fn probe(path: str) -> str needs { std.sys.Net, std.os.Libc } {
+    try {
+        "daemon: ${ask(path.clone(), "status")?}"
+    } catch {
+        _ => "daemon: not running"
+    }
+}
