@@ -45,6 +45,17 @@ test "typed commands set the filter and quit" {
     assert s.confirm
 }
 
+test "sorting by year puts the newest first" {
+    let older = movie("a", "Old")
+    older.year = Option.Some(1999)
+    let newer = movie("b", "New")
+    newer.year = Option.Some(2024)
+    let s = State.new([older, newer], [false, false])
+    assert State.visible(s.clone()) == [0, 1]
+    s.sort = 1
+    assert State.visible(s.clone()) == [1, 0]
+}
+
 test "drop_last removes one byte" {
     assert drop_last("/sea") == "/se"
     assert drop_last("") == ""
@@ -69,7 +80,7 @@ test "a finished report marks the item as done" {
 test "a failed report clears the mark and counts the failure" {
     let s = State.new([movie("a", "One")], [false])
     s.marked[0] = true
-    State.apply(mut s, Msg.Failed { index: 0 })
+    State.apply(mut s, Msg.Failed { index: 0, reason: 6 })
     assert !s.done[0]
     assert !s.marked[0]
     assert s.failed == 1

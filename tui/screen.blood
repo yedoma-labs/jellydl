@@ -91,6 +91,8 @@ pub fn draw(s: State, mut v: tui.View<Msg>) {
         draw_downloads(s, mut v)
     } else if s.page == 2 {
         draw_help(s, mut v)
+    } else if s.page == 3 {
+        draw_settings(s, mut v)
     } else {
         draw_browse(s, mut v)
     }
@@ -104,22 +106,49 @@ pub fn detail_text(s: State, i: u64) -> str {
     "${it.kind} · ${year_text(it.year.clone())} · $size_text"
 }
 
+/// The settings page: server and download folder. The folder can be edited here and is saved on quit.
+pub fn draw_settings(s: State, mut v: tui.View<Msg>) {
+    v.col(tui.Box { padding: tui.Insets { left: 1, right: 1, top: 0, bottom: 0 } }) { mut v =>
+        v.text("jellydl · settings", .{ bold: true, foreground: ink(CYAN) })
+        v.text("", .{})
+        v.text("server        ${s.server}", .{})
+        v.text("download to   ${s.root}", .{})
+        v.text("", .{})
+        if s.editing {
+            v.text("> ${s.input}_", .{ bold: true })
+            v.text("type the folder, enter saves, esc cancels", .{ dim: true })
+        } else {
+            v.text("e edit download folder · esc back · q quit", .{ dim: true })
+        }
+        if !s.notice.is_empty() {
+            v.text(s.notice.clone(), .{ foreground: ink(YELLOW) })
+        }
+    }
+}
+
 /// The help page: every key in one place.
 pub fn draw_help(s: State, mut v: tui.View<Msg>) {
     v.col(tui.Box { padding: tui.Insets { left: 1, right: 1, top: 0, bottom: 0 } }) { mut v =>
         v.text("jellydl · keys", .{ bold: true, foreground: ink(CYAN) })
         v.text("", .{})
-        v.text("↑ ↓            move the cursor", .{})
-        v.text("PgUp PgDn      move a page", .{})
-        v.text("Home End       first and last item", .{})
+        v.text("↑ ↓ PgUp PgDn Home End   move the cursor", .{})
         v.text("space          mark or unmark the item", .{})
         v.text("a              mark all visible items, or clear them", .{})
+        v.text("o              sort by year, newest first (again: list order)", .{})
         v.text("enter          download the marked items (asks first)", .{})
-        v.text("/ search text  filter the list; /clear removes the filter", .{})
-        v.text("/quit          quit (asks first)", .{})
-        v.text("tab            switch to the downloads page", .{})
+        v.text("tab            downloads page: x cancel file, r retry failed", .{})
+        v.text("s              settings: download folder", .{})
         v.text("? or Esc       back from this page", .{})
         v.text("q              quit (asks first)", .{})
+        v.text("", .{})
+        v.text("/              open the command line at the bottom", .{ bold: true })
+        v.text("  enter runs it, esc cancels, backspace deletes", .{ dim: true })
+        v.text("  /search <text>   filter by name (/search alone clears)", .{})
+        v.text("  /clear           remove the filter", .{})
+        v.text("  /sort            toggle year sort", .{})
+        v.text("  /playlists       playlists are rows: search or scroll to them", .{})
+        v.text("  /help            this page", .{})
+        v.text("  /quit            quit (asks first)", .{})
         v.text("", .{})
         if !s.notice.is_empty() {
             v.text(s.notice.clone(), .{ foreground: ink(YELLOW) })
@@ -160,7 +189,7 @@ pub fn draw_downloads(s: State, mut v: tui.View<Msg>) {
         if !s.notice.is_empty() {
             v.text(s.notice.clone(), .{ foreground: ink(YELLOW) })
         }
-        v.text("tab browse · q quit", .{ dim: true })
+        v.text("tab browse · x cancel file · r retry failed · q quit", .{ dim: true })
     }
 }
 
@@ -173,6 +202,7 @@ pub fn draw_browse(s: State, mut v: tui.View<Msg>) {
     let end = std.num.min(start + VISIBLE_ROWS, total)
     v.col(tui.Box { padding: tui.Insets { left: 1, right: 1, top: 0, bottom: 0 } }) { mut v =>
         v.text("jellydl · ${s.items.len()} items · $marked marked", .{ bold: true, foreground: ink(CYAN) })
+        v.text("server ${s.server} · signed in", .{ dim: true })
         v.text(status_line(s.clone()), .{ foreground: status_ink(s.clone()) })
         if !s.query.is_empty() {
             v.text("filter: ${s.query} · $total shown", .{ dim: true })
@@ -242,9 +272,32 @@ pub fn on_key(mut s: State, ev: terminal.Event, cmds: std.sync.Sink<Command>) ->
         if s.typing {
             return type_key(mut s, code)
         }
+        // The settings page: e edits the download folder, Escape goes back.
+        if s.page == 3 {
+            if code == 'e' {
+                s.editing = true
+                s.typing = true
+                s.input = s.root.clone()
+                s.notice = ""
+            } else if code == terminal.KEY_ESCAPE || code == 's' {
+                s.page = 0
+            } else if code == 'q' || code == 3 {
+                s.confirm = true
+                s.notice = "quit? y = yes, any other key = no"
+            }
+            return .Redraw
+        }
         // Tab (code 9) switches between the browse list and the downloads page.
         if code == 9 {
             s.page = 1 - s.page
+            return .Redraw
+        }
+        // On the downloads page, x cancels the running file; the batch goes on with the next item.
+        if s.page == 1 && code == 'x' {
+            if s.running {
+                let _ = cmds.send(move Command.Cancel)
+                s.notice = "cancelling the running file (the partial file is kept)"
+            }
             return .Redraw
         }
         // On the downloads page, r marks the failed items again (enter on the browse page starts them).
@@ -300,6 +353,12 @@ pub fn on_key(mut s: State, ev: terminal.Event, cmds: std.sync.Sink<Command>) ->
             }
         } else if code == '?' {
             s.page = 2
+        } else if code == 's' {
+            s.page = 3
+        } else if code == 'o' {
+            s.sort = 1 - s.sort
+            s.cursor = 0
+            s.notice = if s.sort == 1 { "sorted by year, newest first" } else { "list order" }
         } else if code == terminal.KEY_ENTER {
             if !s.running && State.chosen_count(s.clone()) > 0 {
                 let size = fmt_bytes(State.planned_size(s.clone()))
@@ -317,6 +376,29 @@ pub fn on_key(mut s: State, ev: terminal.Event, cmds: std.sync.Sink<Command>) ->
 
 /// Keys while the command line is open: typing, Backspace, Enter runs the command, Escape cancels.
 pub fn type_key(mut s: State, code: u32) -> tui.Action {
+    if s.editing {
+        // Editing the download folder on the settings page.
+        if code == terminal.KEY_ESCAPE {
+            s.editing = false
+            s.typing = false
+            s.input = ""
+        } else if code == terminal.KEY_ENTER {
+            let value = s.input.trim()
+            s.editing = false
+            s.typing = false
+            s.input = ""
+            if !value.is_empty() {
+                s.root = value.clone()
+                s.notice = "download folder set to $value (applies on the next start)"
+            }
+        } else if code == terminal.KEY_BACKSPACE {
+            s.input = drop_last(s.input.clone())
+        } else if code >= 32 && code < 127 {
+            let c = std.text.from_scalar(code)
+            s.input = "${s.input}$c"
+        }
+        return tui.Action.Redraw
+    }
     if code == terminal.KEY_ESCAPE {
         s.typing = false
         s.input = ""
@@ -337,7 +419,7 @@ pub fn type_key(mut s: State, code: u32) -> tui.Action {
     tui.Action.Redraw
 }
 
-/// Runs one slash command: /search <text>, /clear, /playlists, /quit.
+/// Runs one slash command: /search <text>, /clear, /sort, /playlists, /help, /quit.
 pub fn run_command(mut s: State, line: str) -> tui.Action {
     let parts = line.trim().split(" ")
     let cmd = parts[0].clone()
@@ -364,7 +446,17 @@ pub fn run_command(mut s: State, line: str) -> tui.Action {
         return tui.Action.Redraw
     }
     if cmd == "/playlists" {
-        s.notice = "playlists: run 'jellydl playlists' and 'jellydl playlist <id>' in a terminal"
+        s.notice = "playlists are rows in the list: type /search <name> to find one, space marks it"
+        return tui.Action.Redraw
+    }
+    if cmd == "/sort" {
+        s.sort = 1 - s.sort
+        s.cursor = 0
+        s.notice = if s.sort == 1 { "sorted by year, newest first" } else { "list order" }
+        return tui.Action.Redraw
+    }
+    if cmd == "/help" {
+        s.page = 2
         return tui.Action.Redraw
     }
     s.notice = "unknown command: $cmd  (try /search, /clear, /quit)"

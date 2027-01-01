@@ -4,13 +4,15 @@ namespace jellydl.tui
 @derive(Copy) pub enum Command {
     Toggle { index: u64 },
     Start,
+    /// Stops the running file; the partial file stays and the rest of the batch continues.
+    Cancel,
 }
 
 /// What the worker reports back to the screen.
 @derive(Copy) pub enum Msg {
     Progress { index: u64, done: u64, total: u64, at: i64 },
     Finished { index: u64 },
-    Failed { index: u64 },
+    Failed { index: u64, reason: u64 },
     Idle,
 }
 
@@ -52,6 +54,14 @@ pub struct State {
     pub ask_start: bool,
     /// Indices of the items that failed in the last batch; `r` on the downloads page marks them again.
     pub retry: Vec<u64>,
+    /// Server address shown in the header.
+    pub server: str,
+    /// Download folder as configured; the settings page can change it (applies on the next start).
+    pub root: str,
+    /// True while the settings page edits the download folder (uses the input line).
+    pub editing: bool,
+    /// 0 = list order, 1 = newest year first. `o` switches.
+    pub sort: u64,
 }
 
 /// Bytes of all marked items that are not downloaded yet.
@@ -63,6 +73,23 @@ pub fn State.planned_size(s: State) -> u64 {
         }
     }
     total
+}
+
+/// Text for a failure reason code from the worker (see the worker for the codes).
+pub fn reason_text(reason: u64) -> str {
+    if reason == 1 {
+        "cancelled, the partial file is kept"
+    } else if reason == 3 {
+        "the server does not continue the file"
+    } else if reason == 4 {
+        "connection lost mid-file"
+    } else if reason == 5 {
+        "no connection to the server"
+    } else if reason >= 100 {
+        "the server answered HTTP ${reason - 100}"
+    } else {
+        "failed"
+    }
 }
 
 /// File size of an item in bytes, 0 when the server did not report it.
@@ -94,7 +121,7 @@ pub fn State.new(move items: Vec<jellydl.jellyfin.Item>, move done: Vec<bool>) -
     for _ in 0..items.len() {
         marked.push(false)
     }
-    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0, query: "", input: "", typing: false, notice: "", page: 0, log: [], confirm: false, speed: 0, prev_at: 0, prev_got: 0, prev_index: 0, batch_total: 0, batch_done: 0, ask_start: false, retry: [] }
+    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0, query: "", input: "", typing: false, notice: "", page: 0, log: [], confirm: false, speed: 0, prev_at: 0, prev_got: 0, prev_index: 0, batch_total: 0, batch_done: 0, ask_start: false, retry: [], server: "", root: "", editing: false, sort: 0 }
 }
 
 /// ASCII lowercase. Other bytes are kept as they are.
@@ -118,6 +145,28 @@ pub fn State.visible(s: State) -> Vec<u64> {
     for i in 0..s.items.len() {
         if q.is_empty() || std.text.contains(lower_ascii(s.items[i].name.clone()), q.clone()) {
             out.push(i)
+        }
+    }
+    if s.sort == 1 {
+        // Insertion sort by year, newest first. Items without a year count as 0.
+        for a in 1..out.len() {
+            let j = a
+            loop {
+                if j == 0 {
+                    break ()
+                }
+                let prev = out[j - 1]
+                let cur = out[j]
+                let cur_year = s.items[cur].year.clone() ?? 0
+                let prev_year = s.items[prev].year.clone() ?? 0
+                if cur_year > prev_year {
+                    out[j - 1] = cur
+                    out[j] = prev
+                    j = j - 1
+                } else {
+                    break ()
+                }
+            }
         }
     }
     out
@@ -198,11 +247,11 @@ pub fn State.apply(mut s: State, msg: Msg) {
         s.batch_done = s.batch_done + item_size(s.items[index].clone())
         s.prev_at = 0
         s.log.push("✓ ${s.items[index].name}")
-    } else if msg is .Failed { index } {
+    } else if msg is .Failed { index, reason } {
         s.marked[index] = false
         s.failed = s.failed + 1
         s.retry.push(index)
-        s.log.push("✗ ${s.items[index].name}")
+        s.log.push("✗ ${s.items[index].name}: ${reason_text(reason)}")
     } else {
         s.running = false
     }
