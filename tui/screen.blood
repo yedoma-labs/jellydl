@@ -1,0 +1,71 @@
+namespace jellydl.tui
+
+/// How many list rows fit on screen besides the header and the footer.
+pub const VISIBLE_ROWS: u64 = 18
+
+/// One line describing the running batch, or the last result.
+pub fn status_line(s: State) -> str {
+    if s.running {
+        let pct = if s.want > 0 { s.got * 100 / s.want } else { 0 }
+        "downloading ${s.current + 1}: $pct%  ·  done ${s.finished}  ·  failed ${s.failed}"
+    } else if s.finished + s.failed > 0 {
+        "finished ${s.finished}  ·  failed ${s.failed}"
+    } else {
+        ""
+    }
+}
+
+/// Draws the whole screen from the state. Called again after every change.
+pub fn draw(s: State, mut v: tui.View<Msg>) {
+    let total = s.items.len()
+    let marked = count_true(s.marked.clone())
+    let start = if s.cursor < VISIBLE_ROWS / 2 { 0 } else { std.num.min(s.cursor - VISIBLE_ROWS / 2, total.saturating_sub(VISIBLE_ROWS)) }
+    let end = std.num.min(start + VISIBLE_ROWS, total)
+    v.col(tui.Box { padding: tui.Insets { left: 1, right: 1, top: 0, bottom: 0 } }) { mut v =>
+        v.text("jellydl · $total items · $marked marked", .{ bold: true })
+        v.text(status_line(s.clone()), .{ dim: true })
+        v.text("", .{})
+        if total == 0 {
+            v.text("No media found.", .{ dim: true })
+        }
+        for i in start..end {
+            v.text(row_text(s.clone(), i), .{ reverse: i == s.cursor })
+        }
+        v.text("", .{})
+        v.text("↑↓ move · space mark · a mark all · enter download · q quit", .{ dim: true })
+    }
+}
+
+/// Keys. Marks and the start of a download are sent to the worker; the screen itself never downloads.
+pub fn on_key(mut s: State, ev: terminal.Event, cmds: std.sync.Sink<Command>) -> tui.Action {
+    if ev is .Key { code, .. } {
+        if code == terminal.KEY_UP {
+            State.move_cursor(mut s, -1)
+        } else if code == terminal.KEY_DOWN {
+            State.move_cursor(mut s, 1)
+        } else if code == ' ' {
+            if State.toggle(mut s) {
+                let _ = cmds.send(move Command.Toggle { index: s.cursor })
+            }
+        } else if code == 'a' {
+            let open_unmarked = count_true(s.marked.clone()) < s.items.len()
+            for i in 0..s.items.len() {
+                if !s.done[i] && !s.running && s.marked[i] != open_unmarked {
+                    s.marked[i] = open_unmarked
+                    let _ = cmds.send(move Command.Toggle { index: i })
+                }
+            }
+        } else if code == terminal.KEY_ENTER {
+            if !s.running && State.chosen_count(s.clone()) > 0 {
+                s.running = true
+                s.finished = 0
+                s.failed = 0
+                let _ = cmds.send(move Command.Start)
+            }
+        } else if code == 'q' || code == terminal.KEY_ESCAPE {
+            return .Quit
+        }
+        return .Redraw
+    }
+    .None
+}

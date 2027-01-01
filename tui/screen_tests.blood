@@ -1,0 +1,22 @@
+namespace jellydl.tui
+
+fn item(id: str, name: str) -> jellydl.jellyfin.Item {
+    jellydl.jellyfin.Item { id: id.clone(), name: name.clone(), kind: "Movie", year: Option.Some(2020), series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.Some("mkv"), collection_type: Option.None }
+}
+
+test "the screen lists the items and counts marks" {
+    let state = State.new([item("a", "Nimbus Quarry"), item("b", "Velvet Meridian")], [false, true])
+    let app = tui.TestApp.new<Msg>(70, 12)
+    app.draw { mut v => draw(state.clone(), mut v) }
+    assert app.contains("2 items")
+    assert app.contains("Nimbus Quarry")
+    assert app.contains("Velvet Meridian")
+}
+
+test "the status line shows progress while a batch runs" {
+    let s = State.new([item("a", "Nimbus Quarry")], [false])
+    s.running = true
+    s.got = 50
+    s.want = 200
+    assert status_line(s.clone()).contains("25%")
+}

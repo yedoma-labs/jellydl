@@ -1,0 +1,110 @@
+namespace jellydl.tui
+
+/// What the screen asks the download worker to do.
+@derive(Copy) pub enum Command {
+    Toggle { index: u64 },
+    Start,
+}
+
+/// What the worker reports back to the screen.
+@derive(Copy) pub enum Msg {
+    Progress { index: u64, done: u64, total: u64 },
+    Finished { index: u64 },
+    Failed { index: u64 },
+    Idle,
+}
+
+/// Browsing state: every downloadable item, which ones are marked, which ones are
+/// already in the ledger, and the progress of the running batch.
+pub struct State {
+    pub items: Vec<jellydl.jellyfin.Item>,
+    pub marked: Vec<bool>,
+    pub done: Vec<bool>,
+    pub cursor: u64,
+    pub running: bool,
+    pub current: u64,
+    pub got: u64,
+    pub want: u64,
+    pub finished: u64,
+    pub failed: u64,
+}
+
+pub fn State.new(move items: Vec<jellydl.jellyfin.Item>, move done: Vec<bool>) -> State {
+    let marked: Vec<bool> = []
+    for _ in 0..items.len() {
+        marked.push(false)
+    }
+    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0 }
+}
+
+/// Moves the cursor by `delta`, staying inside the list.
+pub fn State.move_cursor(mut s: State, delta: i64) {
+    let n = s.items.len()
+    if n == 0 {
+        s.cursor = 0
+        return ()
+    }
+    s.cursor = std.num.clamp(s.cursor.to_i64() + delta, 0, n.to_i64() - 1).to_u64()
+}
+
+/// Toggles the mark on the row under the cursor. Downloaded rows and rows in progress stay as they are.
+pub fn State.toggle(mut s: State) -> bool {
+    if s.items.len() == 0 { return false }
+    let i = s.cursor
+    if s.done[i] || s.running { return false }
+    s.marked[i] = !s.marked[i]
+    true
+}
+
+/// Number of marked rows that are not downloaded yet.
+pub fn State.chosen_count(s: State) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.items.len() {
+        if s.marked[i] && !s.done[i] {
+            n = n + 1
+        }
+    }
+    n
+}
+
+/// Short line for one item: mark, state, kind, name and year or album.
+pub fn row_text(s: State, i: u64) -> str {
+    let mark = if s.done[i] { "✓" } else if s.marked[i] { "●" } else { " " }
+    let it = s.items[i].clone()
+    let extra = if it.kind == "Audio" { it.album.clone() ?? "" } else if it.kind == "Episode" { it.series.clone() ?? "" } else { year_text(it.year.clone()) }
+    "$mark  ${it.kind}  ${it.name}  $extra"
+}
+
+/// "(2020)" when the year is known, "" otherwise.
+pub fn year_text(year: Option<u64>) -> str {
+    if year is .Some(y) { "($y)" } else { "" }
+}
+
+/// Number of `true` entries.
+pub fn count_true(flags: Vec<bool>) -> u64 {
+    let n: u64 = 0
+    for f in flags {
+        if f {
+            n = n + 1
+        }
+    }
+    n
+}
+
+/// Applies one worker report to the state.
+pub fn State.apply(mut s: State, msg: Msg) {
+    if msg is .Progress { index, done, total } {
+        s.current = index
+        s.got = done
+        s.want = total
+    } else if msg is .Finished { index } {
+        s.done[index] = true
+        s.marked[index] = false
+        s.finished = s.finished + 1
+    } else if msg is .Failed { index } {
+        s.marked[index] = false
+        s.failed = s.failed + 1
+    } else {
+        s.running = false
+    }
+}

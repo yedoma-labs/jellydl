@@ -1,0 +1,48 @@
+namespace jellydl.tui
+
+fn movie(id: str, name: str) -> jellydl.jellyfin.Item {
+    jellydl.jellyfin.Item { id: id.clone(), name: name.clone(), kind: "Movie", year: Option.Some(2020), series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.Some("mkv"), collection_type: Option.None }
+}
+
+test "cursor stays inside the list" {
+    let s = State.new([movie("a", "One"), movie("b", "Two")], [false, false])
+    State.move_cursor(mut s, 5)
+    assert s.cursor == 1
+    State.move_cursor(mut s, -9)
+    assert s.cursor == 0
+}
+
+test "downloaded items cannot be marked and are not counted" {
+    let s = State.new([movie("a", "One"), movie("b", "Two")], [true, false])
+    assert !State.toggle(mut s)
+    assert !s.marked[0]
+    State.move_cursor(mut s, 1)
+    assert State.toggle(mut s)
+    assert s.marked[1]
+    assert State.chosen_count(s.clone()) == 1
+}
+
+test "row text shows the mark and the year" {
+    let s = State.new([movie("a", "One")], [false])
+    s.marked[0] = true
+    assert row_text(s.clone(), 0).contains("●")
+    assert row_text(s.clone(), 0).contains("One  (2020)")
+}
+
+test "a finished report marks the item as done" {
+    let s = State.new([movie("a", "One")], [false])
+    s.marked[0] = true
+    State.apply(mut s, Msg.Finished { index: 0 })
+    assert s.done[0]
+    assert !s.marked[0]
+    assert s.finished == 1
+}
+
+test "a failed report clears the mark and counts the failure" {
+    let s = State.new([movie("a", "One")], [false])
+    s.marked[0] = true
+    State.apply(mut s, Msg.Failed { index: 0 })
+    assert !s.done[0]
+    assert !s.marked[0]
+    assert s.failed == 1
+}
