@@ -42,6 +42,9 @@ pub fn status_line(s: State) -> str {
 pub const QUEUE_ROWS: u64 = 5
 pub const RED: u8 = 1
 pub const GREEN: u8 = 2
+pub const MAGENTA: u8 = 5
+pub const BLUE: u8 = 4
+pub const BRIGHT_BLUE: u8 = 12
 pub const YELLOW: u8 = 3
 pub const CYAN: u8 = 6
 
@@ -50,12 +53,22 @@ pub fn ink(index: u8) -> ui.tokens.PackedColor {
     ui.tokens.PackedColor.ansi(index)
 }
 
-/// Row color: downloaded rows in cyan, marked rows in green, the rest in the terminal's default.
+/// Row color: downloaded rows in cyan and marked rows in green, so status always shows.
+/// Otherwise each category has its own color: movies blue, series yellow, music magenta, playlists light blue.
 pub fn row_ink(s: State, i: u64) -> ui.tokens.PackedColor {
+    let kind = s.items[i].kind.clone()
     if s.done[i] {
         ink(CYAN)
     } else if s.marked[i] {
         ink(GREEN)
+    } else if kind == "Movie" {
+        ink(BLUE)
+    } else if kind == "Episode" || kind == "Series" {
+        ink(YELLOW)
+    } else if kind == "Audio" {
+        ink(MAGENTA)
+    } else if kind == "Playlist" {
+        ink(BRIGHT_BLUE)
     } else {
         ui.tokens.PackedColor.default()
     }
