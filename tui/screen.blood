@@ -142,7 +142,8 @@ pub fn detail_text(s: view State, i: u64) -> str {
     let it = s.items[i].clone()
     let size = item_size(it.clone())
     let size_text = if size > 0 { fmt_bytes(size) } else { "size unknown" }
-    "${it.kind} · ${year_text(it.year.clone())} · $size_text"
+    let year = year_text(it.year.clone())
+    if year.is_empty() { "${it.kind} · $size_text" } else { "${it.kind} · $year · $size_text" }
 }
 
 /// The settings page: server and download folder. The folder can be edited here and is saved on quit.

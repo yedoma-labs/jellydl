@@ -1,12 +1,14 @@
 """Minimal stand-in for a Jellyfin server, used to record the demo. Standard library only.
 
-It serves three movies and a slow, resumable download, so the progress is visible in the recording.
+It serves three movies, one series with three episodes and a slow, resumable download, so the
+progress and the series tree are visible in the recording.
 """
 import json
 import re
 import sys
 import time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import parse_qs, urlsplit
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8096
 SIZE = 12 * 1024 * 1024
@@ -16,6 +18,26 @@ MOVIES = [
     {"Id": "m2", "Name": "Velvet Meridian", "Type": "Movie", "ProductionYear": 2016, "Container": "mkv"},
     {"Id": "m3", "Name": "Lantern Field", "Type": "Movie", "ProductionYear": 2017, "Container": "mkv"},
 ]
+EPISODES = [
+    {"Id": "e%d" % n, "Name": name, "Type": "Episode", "SeriesId": "s1", "SeriesName": "Harbor Lights",
+     "ParentIndexNumber": 1, "IndexNumber": n, "Container": "mkv"}
+    for n, name in [(1, "Pilot"), (2, "Low Tide"), (3, "The Lantern")]
+]
+
+
+def items_for(query):
+    """The items a library query asks for: by item type and by search term. Playlists stay empty here."""
+    args = parse_qs(query)
+    types = args.get("IncludeItemTypes", [""])[0].split(",")
+    term = args.get("searchTerm", [""])[0].lower()
+    if "Playlist" in types:
+        return []
+    found = MOVIES + EPISODES
+    found = [it for it in found if not types[0] or it["Type"] in types]
+    found = [it for it in found if term in it["Name"].lower()]
+    # Each item carries its file size, which the browser needs for the totals.
+    return [dict(it, MediaSources=[{"Size": SIZE}]) for it in found]
+
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -41,7 +63,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/Users/u1/Views"):
             return self.send_json({"Items": [{"Id": "lib1", "Name": "Movies", "CollectionType": "movies", "Type": "CollectionFolder"}], "TotalRecordCount": 1})
         if path.startswith("/Items?"):
-            return self.send_json({"Items": MOVIES, "TotalRecordCount": len(MOVIES)})
+            items = items_for(urlsplit(path).query)
+            return self.send_json({"Items": items, "TotalRecordCount": len(items)})
         match = re.match(r"/Items/(\w+)/Download", path)
         if match:
             return self.serve_file()

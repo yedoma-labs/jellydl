@@ -4,7 +4,7 @@ Output docs/demo.gif
 Set Shell "bash"
 Set FontSize 16
 Set Width 1000
-Set Height 600
+Set Height 640
 Set TypingSpeed 70ms
 Set Padding 12
 
@@ -16,24 +16,32 @@ Type "clear"
 Enter
 Show
 
-Type "jellydl"
+Type "jellydl --version"
 Enter
 Sleep 3s
-Space
-Down
-Space
-Down
+Type "clear"
+Enter
+
+Type "jellydl"
+Enter
+Sleep 4s
+Down 3
+Sleep 500ms
+Right
+Sleep 1s
 Space
 Sleep 1s
-Enter
-Sleep 9s
+Down
+Sleep 1s
+Type "g"
+Sleep 1s
+Type "y"
+Sleep 8s
 Type "q"
+Sleep 1s
+Type "y"
 Sleep 1s
 
 Type "jellydl status"
-Enter
-Sleep 3s
-
-Type "jellydl search nimbus"
 Enter
 Sleep 3s
