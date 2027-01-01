@@ -301,7 +301,7 @@ pub fn draw_browse(s: State, mut v: tui.View<Msg>) {
     let start = if s.cursor < VISIBLE_ROWS / 2 { 0 } else { std.num.min(s.cursor - VISIBLE_ROWS / 2, total.saturating_sub(VISIBLE_ROWS)) }
     let end = std.num.min(start + VISIBLE_ROWS, total)
     v.col(tui.Box { padding: tui.Insets { left: 1, right: 1, top: 0, bottom: 0 } }) { mut v =>
-        v.text("jellydl · ${s.items.len()} items · $marked marked · $planned", .{ bold: true, foreground: ink(CYAN) })
+        v.text("jellydl · ${s.items.len()} items · $marked marked · $planned · ${s.daemon}", .{ bold: true, foreground: ink(CYAN) })
         v.text("server ${s.server} · signed in", .{ dim: true })
         v.text(status_line(s), .{ foreground: status_ink(s) })
         if !s.query.is_empty() {

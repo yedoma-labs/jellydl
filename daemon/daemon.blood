@@ -7,13 +7,16 @@ pub fn socket_path(dir: str) -> str {
     "$dir/daemon.sock"
 }
 
+/// Version of the daemon; a client with another version restarts it (see the update notes).
+pub const VERSION: str = "0.1.0"
+
 /// The answer to one request line. Requests are one line of text; answers are one line.
-pub fn answer(line: str) -> str {
+pub fn answer(line: str, pid: u32) -> str {
     let cmd = line.trim()
     if cmd == "ping" {
         "pong"
     } else if cmd == "status" {
-        "running"
+        "running version=$VERSION pid=$pid"
     } else if cmd == "shutdown" {
         "bye"
     } else {
@@ -22,12 +25,12 @@ pub fn answer(line: str) -> str {
 }
 
 /// Answers one connection and closes it. Returns false when the request was `shutdown`.
-pub fn serve_one(move client: std.os.Fd) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+pub fn serve_one(move client: std.os.Fd, pid: u32) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     defer std.sys.Net.close_quiet(move client)
     let rx = std.bytes.Bytes.with_capacity(512)
     let _ = std.sys.Net.recv_upto(client, mut rx, 512)?
     let line = rx.to_str()?.trim()
-    let reply = answer(line.clone())
+    let reply = answer(line.clone(), pid)
     std.sys.Net.send(client, "$reply\n")?
     line != "shutdown"
 }
@@ -48,7 +51,7 @@ pub fn serve(path: str) needs { std.sys.Net, std.os.Libc, std.sys.Fs } fails { s
         let client = std.os.unix_accept(listener)?
         // A broken request ends only its own connection; the daemon keeps serving.
         running = try {
-            serve_one(move client)?
+            serve_one(move client, std.os.current_pid())?
         } catch {
             std.sys.IoError { .. } => true,
             std.Malformed { .. } => true,
@@ -70,4 +73,13 @@ pub fn ask(path: str, line: str) -> str needs { std.sys.Net, std.os.Libc } fails
     let rx = std.bytes.Bytes.with_capacity(512)
     let _ = std.sys.Net.recv_upto(fd, mut rx, 512)?
     rx.to_str()?.trim()
+}
+
+/// One line for the screen: whether a daemon answers on its socket, and which one.
+pub fn probe(path: str) -> str needs { std.sys.Net, std.os.Libc } {
+    try {
+        "daemon: ${ask(path.clone(), "status")?}"
+    } catch {
+        _ => "daemon: not running"
+    }
 }
