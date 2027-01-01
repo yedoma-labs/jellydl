@@ -45,8 +45,9 @@ fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs 
     let rest: Vec<str> = if args.len() == 0 { Vec.new<str>() } else { args.slice(1, args.len()) }
     if cmd == "tui" {
         trace("command: tui, config dir $dir")
-        jellydl.cli.intro()?
+        // Without a sign-in the error comes at once, so the animation only plays for a real start.
         let ctx = jellydl.cli.load_ctx(dir.clone())?
+        jellydl.cli.intro()?
         trace("config loaded: server ${ctx.config.server}")
         trace("requesting libraries and items from the server")
         let items = jellydl.cli.catalog(ctx.clone())?
