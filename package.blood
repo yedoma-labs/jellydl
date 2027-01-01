@@ -1,0 +1,21 @@
+Package {
+    name: "jellydl"
+    version: "0.1.0"
+    entry: "jellydl.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "http", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
+        Dep { name: "http.tls", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/http/tls" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
+        Dep { name: "tls", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/tls" }, caps: [.Fs], allow_ffi: false },
+        Dep { name: "tls.io", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/tls/io" }, caps: [.Fs, .Net], allow_ffi: false },
+        Dep { name: "tls.awslc", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/tls/awslc" }, caps: [.Fs, .Random], allow_ffi: true },
+        Dep { name: "schedule", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/schedule" }, caps: [.Clock], allow_ffi: false },
+        Dep { name: "html", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/html" }, caps: [], allow_ffi: false },
+        Dep { name: "tui", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/tui" }, caps: [.Env], allow_ffi: true },
+        Dep { name: "terminal", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/terminal" }, caps: [.Env], allow_ffi: true },
+        Dep { name: "ui.tokens", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/ui/tokens" }, caps: [], allow_ffi: false },
+        Dep { name: "ui.doc", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/ui/doc" }, caps: [], allow_ffi: false },
+        Dep { name: "fuzzy", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/fuzzy" }, caps: [], allow_ffi: false },
+        Dep { name: "ansi", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/ansi" }, caps: [], allow_ffi: false },
+    ]
+}
