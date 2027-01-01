@@ -103,6 +103,18 @@ pub fn expand(ctx: Ctx, id: str) -> Vec<jellydl.jellyfin.Item> needs { http.Clie
     page.items
 }
 
+/// Expands a playlist into its downloadable files, in playlist order. Entries that are
+/// not files (such as nested containers) are skipped.
+pub fn expand_playlist(ctx: Ctx, playlist_id: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
+    let out: Vec<jellydl.jellyfin.Item> = []
+    for item in jellydl.jellyfin.playlist_items(ctx.session.clone(), ctx.config.device_id.clone(), playlist_id.clone())?.items {
+        if jellydl.jellyfin.is_file_item(item.kind.clone()) {
+            out.push(item.clone())
+        }
+    }
+    out
+}
+
 /// Every downloadable item of every library, for the browser.
 pub fn catalog(ctx: Ctx) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
     let out: Vec<jellydl.jellyfin.Item> = []
@@ -110,6 +122,17 @@ pub fn catalog(ctx: Ctx) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fai
         for item in expand(ctx.clone(), lib.id.clone())? {
             out.push(item.clone())
         }
+    }
+    // Playlists are rows of their own; starting a download expands them into their files.
+    // Each playlist row carries the summed size of its files, so the start question and the totals can show it.
+    for pl in jellydl.jellyfin.playlists(ctx.session.clone(), ctx.config.device_id.clone())?.items {
+        let total: u64 = 0
+        for f in jellydl.cli.expand_playlist(ctx.clone(), pl.id.clone())? {
+            total = total + jellydl.tui.item_size(f.clone())
+        }
+        let row = pl.clone()
+        row.media = Option.Some([jellydl.jellyfin.MediaSize { size: Option.Some(total) }])
+        out.push(row)
     }
     out
 }
