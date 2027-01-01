@@ -6,6 +6,8 @@ namespace jellydl.tui
     Start,
     /// Stops the running file; the partial file stays and the rest of the batch continues.
     Cancel,
+    /// Adds or removes a playlist from the sync list.
+    Watch { index: u64 },
 }
 
 /// What the worker reports back to the screen.
@@ -62,6 +64,8 @@ pub struct State {
     pub editing: bool,
     /// 0 = list order, 1 = newest year first. `o` switches.
     pub sort: u64,
+    /// Playlists that are in the sync list (`w` toggles them).
+    pub watched: Vec<bool>,
 }
 
 /// Bytes of all marked items that are not downloaded yet.
@@ -118,10 +122,12 @@ pub fn State.begin_batch(mut s: State) {
 
 pub fn State.new(move items: Vec<jellydl.jellyfin.Item>, move done: Vec<bool>) -> State {
     let marked: Vec<bool> = []
+    let watched: Vec<bool> = []
     for _ in 0..items.len() {
         marked.push(false)
+        watched.push(false)
     }
-    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0, query: "", input: "", typing: false, notice: "", page: 0, log: [], confirm: false, speed: 0, prev_at: 0, prev_got: 0, prev_index: 0, batch_total: 0, batch_done: 0, ask_start: false, retry: [], server: "", root: "", editing: false, sort: 0 }
+    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0, query: "", input: "", typing: false, notice: "", page: 0, log: [], confirm: false, speed: 0, prev_at: 0, prev_got: 0, prev_index: 0, batch_total: 0, batch_done: 0, ask_start: false, retry: [], server: "", root: "", editing: false, sort: 0, watched: watched }
 }
 
 /// ASCII lowercase. Other bytes are kept as they are.
@@ -209,7 +215,8 @@ pub fn row_text(s: State, i: u64) -> str {
     let mark = if s.done[i] { "✓" } else if s.marked[i] { "●" } else { " " }
     let it = s.items[i].clone()
     let extra = if it.kind == "Audio" { it.album.clone() ?? "" } else if it.kind == "Episode" { it.series.clone() ?? "" } else { year_text(it.year.clone()) }
-    "$mark  ${it.kind}  ${it.name}  $extra"
+    let sync = if s.watched[i] { "  [sync]" } else { "" }
+    "$mark  ${it.kind}  ${it.name}  $extra$sync"
 }
 
 /// "(2020)" when the year is known, "" otherwise.

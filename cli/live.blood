@@ -53,6 +53,26 @@ fn worker(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds
             }
             let _ = out.send(move jellydl.tui.Msg.Idle)
             let _w = waker.wake()
+        } else if cmd is .Watch { index } {
+            // Toggle the playlist in the sync list. The screen flips its own flag the same way.
+            let key = "playlist:${items[index].id}"
+            let _saved = try {
+                let list = jellydl.store.load_watch(ctx.dir.clone())?
+                let kept: Vec<str> = []
+                let had = false
+                for w in list {
+                    if w == key {
+                        had = true
+                    } else {
+                        kept.push(w.clone())
+                    }
+                }
+                if !had {
+                    kept.push(key.clone())
+                }
+                jellydl.store.save_watch(ctx.dir.clone(), kept)?
+                true
+            } catch { _ => false }
         }
     }
     std.sync.Sink.release(move out)
@@ -73,6 +93,13 @@ pub fn browse(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, done: Vec<bool>) -> (
     let state = jellydl.tui.State.new(items.clone(), done.clone())
     state.server = ctx.config.server.clone()
     state.root = ctx.config.root.clone()
+    // Playlists already in the sync list start marked as synced.
+    let watch_now: Vec<str> = try { jellydl.store.load_watch(ctx.dir.clone())? } catch { _ => Vec.new<str>() }
+    for i in 0..items.len() {
+        if watch_now.contains("playlist:${items[i].id}") {
+            state.watched[i] = true
+        }
+    }
     scope {
         let t = fork { worker(ctx.clone(), items.clone(), mut done.clone(), cmds, rx, waker) }
         // Resume what an earlier run left pending: mark those items and start them right away.

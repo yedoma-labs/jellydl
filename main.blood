@@ -123,7 +123,13 @@ fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs 
         jellydl.store.save_watch(dir.clone(), kept)?
     } else if cmd == "sync" {
         for w in jellydl.store.load_watch(dir.clone())? {
-            for file in jellydl.cli.expand(ctx.clone(), w)? {
+            // Entries with the playlist: prefix come from the TUI; the rest are containers.
+            let files = if w.starts_with("playlist:") {
+                jellydl.cli.expand_playlist(ctx.clone(), w.replace("playlist:", ""))?
+            } else {
+                jellydl.cli.expand(ctx.clone(), w.clone())?
+            }
+            for file in files {
                 jellydl.cli.download_one(ctx.clone(), file, false)?
             }
         }

@@ -355,6 +355,18 @@ pub fn on_key(mut s: State, ev: terminal.Event, cmds: std.sync.Sink<Command>) ->
             s.page = 2
         } else if code == 's' {
             s.page = 3
+        } else if code == 'w' {
+            let vis = State.visible(s.clone())
+            if vis.len() > 0 && !s.running {
+                let i = vis[s.cursor]
+                if s.items[i].kind == "Playlist" {
+                    s.watched[i] = !s.watched[i]
+                    let _ = cmds.send(move Command.Watch { index: i })
+                    s.notice = if s.watched[i] { "playlist added to sync" } else { "playlist removed from sync" }
+                } else {
+                    s.notice = "only playlists can be added to sync"
+                }
+            }
         } else if code == 'o' {
             s.sort = 1 - s.sort
             s.cursor = 0
