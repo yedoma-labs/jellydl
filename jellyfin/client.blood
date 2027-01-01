@@ -1,0 +1,57 @@
+namespace jellydl.jellyfin
+
+/// A logged-in connection to one server. `base` has no trailing slash.
+pub struct Session {
+    pub base: str,
+    pub token: str,
+    pub user_id: str,
+}
+
+/// The header Jellyfin clients send to identify themselves.
+pub fn auth_header(device_id: str, token: str) -> str {
+    let base = "MediaBrowser Client=\"jellydl\", Device=\"cli\", DeviceId=\"$device_id\", Version=\"0.1.0\""
+    if token.is_empty() { base } else { "$base, Token=\"$token\"" }
+}
+
+/// Logs in with a user name and password. The password is only used for this
+/// request and is never stored.
+pub fn login(base: str, device_id: str, username: str, password: str) -> Session needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let body = AuthBody { username: username.clone(), password: password.clone() }
+    let req = http.ClientRequest.post("$base/Users/AuthenticateByName")
+        .with_header("X-Emby-Authorization", auth_header(device_id, ""))?
+        .with_json(body)
+    let reply: AuthReply = http.Client.execute(req)?.filter_status_ok()?.json<AuthReply>()?
+    Session { base: base.clone(), token: reply.token, user_id: reply.user.id }
+}
+
+/// GETs `path` (starting with "/") from the server and decodes the JSON reply.
+pub fn get_json<T: std.Json>(s: Session, path: str, device_id: str) -> T needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let req = http.ClientRequest.get("${s.base}$path")
+        .with_header("X-Emby-Authorization", auth_header(device_id, s.token))?
+    http.Client.execute(req)?.filter_status_ok()?.json<T>()?
+}
+
+/// Top-level libraries of the logged-in user ("Movies", "Shows", "Music").
+pub fn libraries(s: Session, device_id: str) -> ItemPage needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    get_json<ItemPage>(s, "/Users/${s.user_id}/Views", device_id)?
+}
+
+/// Items below `parent` of the given Jellyfin item types (comma separated),
+/// recursively. An empty `search` lists everything.
+pub fn children(s: Session, device_id: str, parent: str, types: str, search: str) -> ItemPage needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let term = if search.is_empty() { "" } else { "&searchTerm=${query_escape(search)}" }
+    let scope = if parent.is_empty() { "" } else { "&ParentId=${query_escape(parent)}" }
+    let path = "/Items?userId=${s.user_id}$scope&Recursive=true&IncludeItemTypes=$types&SortBy=SortName$term"
+    get_json<ItemPage>(s, path, device_id)?
+}
+
+/// One item by id.
+pub fn item(s: Session, device_id: str, item_id: str) -> Item needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    get_json<Item>(s, "/Users/${s.user_id}/Items/${query_escape(item_id)}", device_id)?
+}
+
+/// Download URL of the original file for one item. The token is sent in the
+/// auth header, never in the URL.
+pub fn download_url(s: Session, item_id: str) -> str {
+    "${s.base}/Items/${query_escape(item_id)}/Download"
+}

@@ -1,0 +1,30 @@
+namespace jellydl.jellyfin
+
+/// Item types this tool downloads. Containers (series, albums, libraries)
+/// are expanded into these.
+pub const DOWNLOAD_TYPES: str = "Movie,Episode,Audio"
+
+/// True for item types that are downloaded as one file.
+pub fn is_file_item(kind: str) -> bool {
+    kind == "Movie" || kind == "Episode" || kind == "Audio"
+}
+
+/// File extension from Jellyfin's container list ("mkv,webm" becomes "mkv").
+pub fn extension_of(item: Item) -> str {
+    let first = (item.container.clone() ?? "").split(",")
+    let ext = if first.len() > 0 { first[0].trim() } else { "" }
+    if ext.is_empty() { "bin" } else { ext }
+}
+
+/// Path below the download root, following the layout from the README.
+pub fn relative_path(item: Item) -> str {
+    let ext = extension_of(item.clone())
+    if item.kind == "Movie" {
+        return jellydl.core.movie_path(item.name.clone(), item.year ?? 0, ext)
+    }
+    if item.kind == "Episode" {
+        return jellydl.core.episode_path(item.series ?? "Unknown", item.season ?? 0, item.number ?? 0, item.name.clone(), ext)
+    }
+    let artist = item.album_artist ?? "Unknown"
+    jellydl.core.track_path(artist, item.album ?? "Unknown", item.number ?? 0, item.name.clone(), ext)
+}

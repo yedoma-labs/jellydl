@@ -1,0 +1,19 @@
+namespace jellydl.jellyfin
+
+/// Percent-encodes a query value (RFC 3986 unreserved characters are kept).
+pub fn query_escape(raw: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        let keep = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95 || b == 126
+        if keep {
+            out.push(raw[i..i + 1])
+        } else {
+            out.push("%")
+            out.push(hex[(b / 16).to_u64()..(b / 16).to_u64() + 1])
+            out.push(hex[(b % 16).to_u64()..(b % 16).to_u64() + 1])
+        }
+    }
+    out
+}

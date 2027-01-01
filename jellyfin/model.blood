@@ -1,0 +1,58 @@
+namespace jellydl.jellyfin
+
+/// One Jellyfin library entry (movie, episode, audio track, series, album or library view).
+@derive(std.Json)
+pub struct Item {
+    @std.Json(rename: "Id")
+    pub id: str,
+    @std.Json(rename: "Name")
+    pub name: str,
+    @std.Json(rename: "Type")
+    pub kind: str,
+    @std.Json(rename: "ProductionYear", omit_empty: true)
+    pub year: Option<u64>,
+    @std.Json(rename: "SeriesName", omit_empty: true)
+    pub series: Option<str>,
+    @std.Json(rename: "ParentIndexNumber", omit_empty: true)
+    pub season: Option<u64>,
+    @std.Json(rename: "IndexNumber", omit_empty: true)
+    pub number: Option<u64>,
+    @std.Json(rename: "Album", omit_empty: true)
+    pub album: Option<str>,
+    @std.Json(rename: "AlbumArtist", omit_empty: true)
+    pub album_artist: Option<str>,
+    @std.Json(rename: "Container", omit_empty: true)
+    pub container: Option<str>,
+    @std.Json(rename: "CollectionType", omit_empty: true)
+    pub collection_type: Option<str>,
+}
+
+@derive(std.Json)
+pub struct ItemPage {
+    @std.Json(rename: "Items")
+    pub items: Vec<Item>,
+    @std.Json(rename: "TotalRecordCount")
+    pub total: u64,
+}
+
+@derive(std.Json)
+pub struct AuthUser {
+    @std.Json(rename: "Id")
+    pub id: str,
+}
+
+@derive(std.Json)
+pub struct AuthReply {
+    @std.Json(rename: "AccessToken")
+    pub token: str,
+    @std.Json(rename: "User")
+    pub user: AuthUser,
+}
+
+@derive(std.Json)
+pub struct AuthBody {
+    @std.Json(rename: "Username")
+    pub username: str,
+    @std.Json(rename: "Pw")
+    pub password: str,
+}
