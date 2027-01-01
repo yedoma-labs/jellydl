@@ -1,0 +1,43 @@
+namespace jellydl.store
+
+/// Settings kept between runs. The password is never stored, only the token.
+pub struct Config {
+    pub server: str = "",
+    pub user_id: str = "",
+    pub token: str = "",
+    pub device_id: str = "",
+    pub root: str = "",
+    pub allow_http: bool = false,
+    pub allow_private: bool = false,
+}
+
+/// Folder for config, ledger and watch list: `$HOME/.config/jellydl`.
+pub fn config_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "."
+    "$home/.config/jellydl"
+}
+
+/// Reads a `key=value` line, `value` may be empty.
+pub fn config_decode(text: str) -> Config {
+    let c = Config {}
+    for line in text.lines() {
+        let eq = line.find("=") ?? 0
+        if eq == 0 {
+            continue
+        }
+        let key = line[0..eq].trim()
+        let value = line[eq + 1..].trim()
+        if key == "server" { c.server = value.clone() }
+        if key == "user_id" { c.user_id = value.clone() }
+        if key == "token" { c.token = value.clone() }
+        if key == "device_id" { c.device_id = value.clone() }
+        if key == "root" { c.root = value.clone() }
+        if key == "allow_http" { c.allow_http = value == "true" }
+        if key == "allow_private" { c.allow_private = value == "true" }
+    }
+    c
+}
+
+pub fn config_encode(c: Config) -> str {
+    "server=${c.server}\nuser_id=${c.user_id}\ntoken=${c.token}\ndevice_id=${c.device_id}\nroot=${c.root}\nallow_http=${c.allow_http}\nallow_private=${c.allow_private}\n"
+}

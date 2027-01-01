@@ -1,0 +1,50 @@
+namespace jellydl.store
+
+/// Reads a text file; a missing file reads as "".
+pub fn read_or_empty(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+}
+
+/// Writes `dir/name` atomically, then sets owner-only permissions (0600): the
+/// file may hold the access token.
+pub fn write_private(dir: str, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let path = "$dir/$name"
+    let bytes = std.bytes.of_str(text)
+    std.sys.Fs.write_atomic(path, bytes.view_of())?
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.set_file_mode(fd, 0o600)?
+}
+
+pub fn load_config(dir: str) -> Config needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    config_decode(read_or_empty("$dir/config")?)
+}
+
+pub fn save_config(dir: str, c: Config) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_private(dir, "config", config_encode(c))?
+}
+
+pub fn load_ledger(dir: str) -> jellydl.core.Ledger needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    jellydl.core.Ledger.decode(read_or_empty("$dir/ledger")?)
+}
+
+pub fn save_ledger(dir: str, l: jellydl.core.Ledger) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_private(dir, "ledger", jellydl.core.Ledger.encode(l))?
+}
+
+pub fn load_watch(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<str> = []
+    for line in read_or_empty("$dir/watch")?.lines() {
+        let t = line.trim()
+        if !t.is_empty() {
+            out.push(t.clone())
+        }
+    }
+    out
+}
+
+pub fn save_watch(dir: str, ids: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = std.text.join(ids, "\n")
+    write_private(dir, "watch", "$text\n")?
+}
