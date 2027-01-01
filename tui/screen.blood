@@ -7,8 +7,9 @@ pub const VISIBLE_ROWS: u64 = 18
 /// The queue: marked items that have not started yet, in list order. The running file is not in it.
 pub fn queued_items(s: State) -> Vec<u64> {
     let out: Vec<u64> = []
+    let running_id = if s.running && s.current < s.items.len() { s.items[s.current].id.clone() } else { "" }
     for i in 0..s.items.len() {
-        if s.marked[i] && !s.done[i] && !(s.running && i == s.current) {
+        if State.counts(s, i) && s.items[i].id != running_id {
             out.push(i)
         }
     }
@@ -297,7 +298,7 @@ pub fn draw_downloads(s: State, mut v: tui.View<Msg>) {
 pub fn draw_browse(s: State, mut v: tui.View<Msg>) {
     let vis = State.visible(s)
     let total = vis.len()
-    let marked = count_true(s.marked.clone())
+    let marked = State.chosen_count(s.clone())
     let planned = fmt_bytes(State.planned_size(s.clone()))
     let start = if s.cursor < VISIBLE_ROWS / 2 { 0 } else { std.num.min(s.cursor - VISIBLE_ROWS / 2, total.saturating_sub(VISIBLE_ROWS)) }
     let end = std.num.min(start + VISIBLE_ROWS, total)

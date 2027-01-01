@@ -140,3 +140,32 @@ test "entries under an open playlist show a tree branch, the last one an end" {
     assert row_text(s.clone(), 1).starts_with("├ ")
     assert row_text(s.clone(), 2).starts_with("└ ")
 }
+
+test "a file listed twice is counted once in the totals and the queue" {
+    // A playlist entry appears in its library and under its playlist: the same file ID on two rows.
+    let a = movie("a", "One")
+    let b = movie("a", "One")
+    b.group = Option.Some("p1")
+    let s = State.new([a, b], [false, false])
+    s.marked[0] = true
+    s.marked[1] = true
+    assert State.chosen_count(s.clone()) == 1
+    assert State.planned_size(s.clone()) == 0
+    State.begin_batch(mut s)
+    assert State.batch_total_now(s.clone()) == 0
+    assert jellydl.tui.queued_items(s.clone()).len() == 1
+}
+
+test "finishing a file marks every row of it as done" {
+    let a = movie("a", "One")
+    let b = movie("a", "One")
+    b.group = Option.Some("p1")
+    let s = State.new([a, b], [false, false])
+    s.marked[0] = true
+    s.marked[1] = true
+    State.apply(mut s, Msg.Finished { index: 0 })
+    assert s.done[0] && s.done[1]
+    assert !s.marked[0] && !s.marked[1]
+    assert s.finished == 1
+    assert State.chosen_count(s.clone()) == 0
+}

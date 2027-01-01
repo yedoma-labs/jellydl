@@ -84,11 +84,22 @@ pub struct State {
     pub under: Vec<i64>,
 }
 
-/// Bytes of all marked items that are not downloaded yet.
+/// True when row `i` is the one row that counts for its file: marked, not downloaded yet, not a header,
+/// and the first such row with that file ID. A playlist entry is listed twice (in its library and under
+/// its playlist), so marking both rows must not count the file twice.
+pub fn State.counts(s: view State, i: u64) -> bool {
+    if !s.marked[i] || s.done[i] || State.is_header(s, i) { return false }
+    for j in 0..i {
+        if s.marked[j] && !s.done[j] && s.items[j].id == s.items[i].id { return false }
+    }
+    true
+}
+
+/// Bytes of all marked items that are not downloaded yet, each file once.
 pub fn State.planned_size(s: State) -> u64 {
     let total: u64 = 0
     for i in 0..s.items.len() {
-        if s.marked[i] && !s.done[i] {
+        if State.counts(s, i) {
             total = total + item_size(s.items[i].clone())
         }
     }
@@ -126,7 +137,7 @@ pub fn item_size(it: jellydl.jellyfin.Item) -> u64 {
 pub fn State.batch_total_now(s: view State) -> u64 {
     let total = s.batch_done
     for i in 0..s.items.len() {
-        if s.marked[i] && !s.done[i] {
+        if State.counts(s, i) {
             total = total + item_size(s.items[i].clone())
         }
     }
@@ -137,7 +148,7 @@ pub fn State.batch_total_now(s: view State) -> u64 {
 pub fn State.begin_batch(mut s: State) {
     let total: u64 = 0
     for i in 0..s.items.len() {
-        if s.marked[i] && !s.done[i] {
+        if State.counts(s, i) {
             total = total + item_size(s.items[i].clone())
         }
     }
@@ -295,7 +306,7 @@ pub fn State.toggle(mut s: State) -> Option<u64> {
 pub fn State.chosen_count(s: State) -> u64 {
     let n: u64 = 0
     for i in 0..s.items.len() {
-        if s.marked[i] && !s.done[i] {
+        if State.counts(s, i) {
             n = n + 1
         }
     }
@@ -330,7 +341,7 @@ pub fn row_text(s: view State, i: u64) -> str {
         let arrow = if s.open[i] { "▾" } else { "▸" }
         // A series shows no count: its year is not known from the catalog, so it gets no bracket either.
         let status = if it.kind == "Series" { "" } else { "  ($kids.len() $label, $done_n done)" }
-        return "$arrow $hmark ${pad_to(it.kind.clone(), 8)}${pad_to(it.name.clone(), NAME_WIDTH)}${pad_left(fmt_bytes(total), 10)}$status"
+        return "$arrow $hmark ${pad_to(it.kind.clone(), 9)}${pad_to(it.name.clone(), NAME_WIDTH)}${pad_left(fmt_bytes(total), 10)}$status"
     }
     // Inside a header the lead is a tree branch: ├ for the rows in between, └ for the last one in the shown order.
     let h = if s.parent[i] >= 0 { s.parent[i] } else { s.under[i] }
@@ -344,7 +355,7 @@ pub fn row_text(s: view State, i: u64) -> str {
     let size_text = if size > 0 { fmt_bytes(size) } else { "" }
     let extra = if it.kind == "Audio" { it.album.clone() ?? "" } else if it.kind == "Episode" { it.series.clone() ?? "" } else { year_text(it.year.clone()) }
     let sync = if s.watched[i] { "  [sync]" } else { "" }
-    "$lead$mark ${pad_to(it.kind.clone(), 8)}${pad_to(it.name.clone(), NAME_WIDTH)}${pad_left(size_text, 10)}  $extra$sync"
+    "$lead$mark ${pad_to(it.kind.clone(), 9)}${pad_to(it.name.clone(), NAME_WIDTH)}${pad_left(size_text, 10)}  $extra$sync"
 }
 
 /// Width of the name column in the list, in characters.
@@ -421,8 +432,14 @@ pub fn State.apply(mut s: State, msg: Msg) {
         s.got = done
         s.want = total
     } else if msg is .Finished { index } {
-        s.done[index] = true
-        s.marked[index] = false
+        // Every row of the file is done: the same file may also be listed under its playlist.
+        let file_id = s.items[index].id.clone()
+        for j in 0..s.items.len() {
+            if s.items[j].id == file_id {
+                s.done[j] = true
+                s.marked[j] = false
+            }
+        }
         s.finished = s.finished + 1
         s.batch_done = s.batch_done + item_size(s.items[index].clone())
         s.prev_at = 0
