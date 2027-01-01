@@ -25,13 +25,15 @@ Enter
 Type "jellydl"
 Enter
 Sleep 4s
-Down 3
+Down 10
 Sleep 500ms
 Right
 Sleep 1s
+Down
 Space
 Sleep 1s
 Down
+Space
 Sleep 1s
 Type "g"
 Sleep 1s
