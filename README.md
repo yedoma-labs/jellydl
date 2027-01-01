@@ -23,6 +23,59 @@ jellydl sync                                     # download new files of queued 
 
 Run `jellydl` with an unknown command to see all commands.
 
+## Daemons and interfaces
+
+There is one daemon process, `jellydl daemon`, with two doors. It runs in the foreground; start it in a terminal you keep open, or in the background:
+
+```sh
+jellydl daemon                              # foreground
+jellydl daemon &                            # background in the current shell
+nohup jellydl daemon >/tmp/jellydl-daemon.log 2>&1 &   # background, surviving the terminal
+```
+
+The daemon is read-only over its network doors: downloads, `mark`/`unmark`, login and shutdown stay on the CLI and the Unix socket. The socket door also owns stopping it.
+
+### Unix socket (owner only)
+
+`$HOME/.config/jellydl/daemon.sock`, file mode `0600`, so only your user can open it. Talk to it with `jellydl ask <command>`:
+
+```sh
+jellydl ask ping       # pong
+jellydl ask status     # running version=… pid=…
+jellydl ask shutdown   # stops the daemon and removes the socket file
+```
+
+If a daemon is already running, starting a second one fails with "cannot open its socket"; check with `jellydl ask status` first.
+
+### HTTP web interface and JSON API
+
+The same daemon also listens on loopback only, `http://127.0.0.1:8765` (change with `JELLYDL_HTTP_PORT=9000 jellydl daemon`; an invalid value falls back to 8765). If the HTTP port is taken, the daemon keeps serving on the socket. Open the web interface in a browser, or use the read-only JSON API:
+
+```sh
+curl http://127.0.0.1:8765/api/ping
+curl http://127.0.0.1:8765/api/status
+curl http://127.0.0.1:8765/api/config        # server, root, signed in — never the token
+curl http://127.0.0.1:8765/api/downloaded    # how many items are recorded as downloaded
+curl http://127.0.0.1:8765/api/watched       # container ids queued for sync
+curl http://127.0.0.1:8765/api/libraries
+curl http://127.0.0.1:8765/api/playlists
+curl 'http://127.0.0.1:8765/api/search?term=nimbus'
+curl http://127.0.0.1:8765/api/item/<jellyfin-id>
+curl http://127.0.0.1:8765/api/playlist/<jellyfin-id>
+```
+
+Endpoints are `GET` only; library, playlist, search, item and playlist endpoints answer `401` when no session is stored (run `jellydl login` first) and `502` when Jellyfin cannot be reached. There is no HTTP endpoint to download or to shut the daemon down.
+
+### MCP server
+
+`jellydl mcp` is a separate process speaking the Model Context Protocol (protocol version `2025-06-18`) over stdin/stdout. Configure your MCP client to start it as a command:
+
+```json
+{ "mcpServers": { "jellydl": { "command": "jellydl", "args": ["mcp"] } } }
+```
+
+Its tools are read-only and delegate to the running daemon where they can (`jellydl_status`, `jellydl_ping`), reading local config, ledger and watch list otherwise (`jellydl_config`, `jellydl_downloaded`, `jellydl_watched`) and querying Jellyfin through the stored session (`jellydl_libraries`, `jellydl_playlists`, `jellydl_search`, `jellydl_item`, `jellydl_playlist`). Start `jellydl daemon` first if you want the status/ping tools to answer; without a daemon they report an error instead of failing the server.
+
 ## Layout
 
 ```
