@@ -15,57 +15,379 @@ pub fn status_line(s: State) -> str {
     }
 }
 
+/// ANSI palette indices (0-15) used by the screen. The terminal's own theme decides the exact shades.
+pub const RED: u8 = 1
+pub const GREEN: u8 = 2
+pub const YELLOW: u8 = 3
+pub const CYAN: u8 = 6
+
+/// A palette color by its ANSI index.
+pub fn ink(index: u8) -> ui.tokens.PackedColor {
+    ui.tokens.PackedColor.ansi(index)
+}
+
+/// Row color: downloaded rows in cyan, marked rows in green, the rest in the terminal's default.
+pub fn row_ink(s: State, i: u64) -> ui.tokens.PackedColor {
+    if s.done[i] {
+        ink(CYAN)
+    } else if s.marked[i] {
+        ink(GREEN)
+    } else {
+        ui.tokens.PackedColor.default()
+    }
+}
+
+/// Status line color: yellow while a batch runs, red once something failed, default otherwise.
+pub fn status_ink(s: State) -> ui.tokens.PackedColor {
+    if s.failed > 0 {
+        ink(RED)
+    } else if s.running {
+        ink(YELLOW)
+    } else {
+        ui.tokens.PackedColor.default()
+    }
+}
+
+/// Byte count with a binary unit: "512 B", "4 KiB", "12.3 MiB", "1.5 GiB".
+pub fn fmt_bytes(n: u64) -> str {
+    if n >= 1073741824 {
+        let t = n * 10 / 1073741824
+        "${t / 10}.${t % 10} GiB"
+    } else if n >= 1048576 {
+        let t = n * 10 / 1048576
+        "${t / 10}.${t % 10} MiB"
+    } else if n >= 1024 {
+        "${n / 1024} KiB"
+    } else {
+        "$n B"
+    }
+}
+
+/// Remaining time of the batch at the current speed, "m:ss" or "h:mm:ss"; "–" when unknown.
+pub fn fmt_eta(s: State) -> str {
+    let done_bytes = s.batch_done + if s.running { s.got } else { 0 }
+    if s.speed == 0 || s.batch_total <= done_bytes {
+        return "–"
+    }
+    let secs = (s.batch_total - done_bytes) / s.speed
+    let h = secs / 3600
+    let m = (secs % 3600) / 60
+    let sec = secs % 60
+    if h > 0 {
+        "${h}:${pad2(m)}:${pad2(sec)}"
+    } else {
+        "${m}:${pad2(sec)}"
+    }
+}
+
+/// Two digits with a leading zero.
+pub fn pad2(n: u64) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+
 /// Draws the whole screen from the state. Called again after every change.
 pub fn draw(s: State, mut v: tui.View<Msg>) {
-    let total = s.items.len()
+    if s.page == 1 {
+        draw_downloads(s, mut v)
+    } else if s.page == 2 {
+        draw_help(s, mut v)
+    } else {
+        draw_browse(s, mut v)
+    }
+}
+
+/// One line about the item under the cursor: kind, year and size.
+pub fn detail_text(s: State, i: u64) -> str {
+    let it = s.items[i].clone()
+    let size = item_size(it.clone())
+    let size_text = if size > 0 { fmt_bytes(size) } else { "size unknown" }
+    "${it.kind} · ${year_text(it.year.clone())} · $size_text"
+}
+
+/// The help page: every key in one place.
+pub fn draw_help(s: State, mut v: tui.View<Msg>) {
+    v.col(tui.Box { padding: tui.Insets { left: 1, right: 1, top: 0, bottom: 0 } }) { mut v =>
+        v.text("jellydl · keys", .{ bold: true, foreground: ink(CYAN) })
+        v.text("", .{})
+        v.text("↑ ↓            move the cursor", .{})
+        v.text("PgUp PgDn      move a page", .{})
+        v.text("Home End       first and last item", .{})
+        v.text("space          mark or unmark the item", .{})
+        v.text("a              mark all visible items, or clear them", .{})
+        v.text("enter          download the marked items (asks first)", .{})
+        v.text("/ search text  filter the list; /clear removes the filter", .{})
+        v.text("/quit          quit (asks first)", .{})
+        v.text("tab            switch to the downloads page", .{})
+        v.text("? or Esc       back from this page", .{})
+        v.text("q              quit (asks first)", .{})
+        v.text("", .{})
+        if !s.notice.is_empty() {
+            v.text(s.notice.clone(), .{ foreground: ink(YELLOW) })
+        }
+    }
+}
+
+/// The downloads page: the running file with its progress bar, and what finished this session.
+pub fn draw_downloads(s: State, mut v: tui.View<Msg>) {
+    let pct = if s.want > 0 { s.got * 100 / s.want } else { 0 }
+    let filled = pct * 30 / 100
+    let bar = std.text.concat("█".repeat(filled), "░".repeat(30 - filled))
+    let now = if s.running && s.current < s.items.len() { s.items[s.current].name.clone() } else { "" }
+    let k = s.log.len()
+    let start = if k > VISIBLE_ROWS { k - VISIBLE_ROWS } else { 0 }
+    v.col(tui.Box { padding: tui.Insets { left: 1, right: 1, top: 0, bottom: 0 } }) { mut v =>
+        v.text("jellydl · downloads", .{ bold: true, foreground: ink(CYAN) })
+        v.text(status_line(s.clone()), .{ foreground: status_ink(s.clone()) })
+        v.text("", .{})
+        if s.running {
+            v.text("now: $now  $pct%  (${fmt_bytes(s.got)} of ${fmt_bytes(s.want)})", .{})
+            v.text(bar, .{ foreground: ink(GREEN) })
+        } else {
+            v.text("no download running", .{ dim: true })
+        }
+        let done_bytes = s.batch_done + if s.running { s.got } else { 0 }
+        let overall = if s.batch_total > 0 { done_bytes * 100 / s.batch_total } else { 0 }
+        v.text("total: ${fmt_bytes(done_bytes)} of ${fmt_bytes(s.batch_total)}  ($overall%)", .{})
+        v.text("speed: ${fmt_bytes(s.speed)}/s   ·   time left: ${fmt_eta(s.clone())}", .{})
+        v.text("", .{})
+        if k == 0 {
+            v.text("nothing finished in this session yet", .{ dim: true })
+        }
+        for i in start..k {
+            v.text(s.log[i].clone(), .{})
+        }
+        v.text("", .{})
+        if !s.notice.is_empty() {
+            v.text(s.notice.clone(), .{ foreground: ink(YELLOW) })
+        }
+        v.text("tab browse · q quit", .{ dim: true })
+    }
+}
+
+/// The browse list: filter, marks, and the key hints.
+pub fn draw_browse(s: State, mut v: tui.View<Msg>) {
+    let vis = State.visible(s.clone())
+    let total = vis.len()
     let marked = count_true(s.marked.clone())
     let start = if s.cursor < VISIBLE_ROWS / 2 { 0 } else { std.num.min(s.cursor - VISIBLE_ROWS / 2, total.saturating_sub(VISIBLE_ROWS)) }
     let end = std.num.min(start + VISIBLE_ROWS, total)
     v.col(tui.Box { padding: tui.Insets { left: 1, right: 1, top: 0, bottom: 0 } }) { mut v =>
-        v.text("jellydl · $total items · $marked marked", .{ bold: true })
-        v.text(status_line(s.clone()), .{ dim: true })
+        v.text("jellydl · ${s.items.len()} items · $marked marked", .{ bold: true, foreground: ink(CYAN) })
+        v.text(status_line(s.clone()), .{ foreground: status_ink(s.clone()) })
+        if !s.query.is_empty() {
+            v.text("filter: ${s.query} · $total shown", .{ dim: true })
+        }
         v.text("", .{})
         if total == 0 {
-            v.text("No media found.", .{ dim: true })
+            let empty = if s.query.is_empty() { "No media found." } else { "Nothing matches the filter." }
+            v.text(empty, .{ dim: true })
         }
-        for i in start..end {
-            v.text(row_text(s.clone(), i), .{ reverse: i == s.cursor })
+        for k in start..end {
+            v.text(row_text(s.clone(), vis[k]), .{ reverse: k == s.cursor, foreground: row_ink(s.clone(), vis[k]) })
         }
         v.text("", .{})
-        v.text("↑↓ move · space mark · a mark all · enter download · q quit", .{ dim: true })
+        if total > 0 {
+            v.text(detail_text(s.clone(), vis[std.num.min(s.cursor, total - 1)]), .{ dim: true })
+        }
+        if !s.notice.is_empty() {
+            v.text(s.notice.clone(), .{ foreground: ink(YELLOW) })
+        }
+        if s.typing {
+            v.text("> ${s.input}_", .{ bold: true })
+        } else {
+            v.text("↑↓ move · space mark · a mark all · enter download · / command · tab downloads · ? help · q quit", .{ dim: true })
+        }
     }
 }
 
 /// Keys. Marks and the start of a download are sent to the worker; the screen itself never downloads.
 pub fn on_key(mut s: State, ev: terminal.Event, cmds: std.sync.Sink<Command>) -> tui.Action {
-    if ev is .Key { code, .. } {
-        if code == terminal.KEY_UP {
-            State.move_cursor(mut s, -1)
-        } else if code == terminal.KEY_DOWN {
-            State.move_cursor(mut s, 1)
-        } else if code == ' ' {
-            if State.toggle(mut s) {
-                let _ = cmds.send(move Command.Toggle { index: s.cursor })
+    if ev is .Key { code, kind, .. } {
+        // The terminal may also report key releases. Counting them would toggle a mark twice.
+        if kind == terminal.KEY_RELEASE {
+            return .None
+        }
+        // The quit question takes every key: y quits, anything else cancels.
+        if s.confirm {
+            if code == 'y' || code == 'Y' {
+                return .Quit
             }
-        } else if code == 'a' {
-            let open_unmarked = count_true(s.marked.clone()) < s.items.len()
-            for i in 0..s.items.len() {
-                if !s.done[i] && !s.running && s.marked[i] != open_unmarked {
-                    s.marked[i] = open_unmarked
-                    let _ = cmds.send(move Command.Toggle { index: i })
-                }
-            }
-        } else if code == terminal.KEY_ENTER {
-            if !s.running && State.chosen_count(s.clone()) > 0 {
+            s.confirm = false
+            s.notice = ""
+            return .Redraw
+        }
+        // The start question takes every key: y starts the batch, anything else cancels.
+        if s.ask_start {
+            s.ask_start = false
+            s.notice = ""
+            if code == 'y' || code == 'Y' {
+                State.begin_batch(mut s)
                 s.running = true
                 s.finished = 0
                 s.failed = 0
                 let _ = cmds.send(move Command.Start)
             }
-        } else if code == 'q' || code == terminal.KEY_ESCAPE {
-            return .Quit
+            return .Redraw
+        }
+        // The help page answers to ? and Escape (back) and q (quit question).
+        if s.page == 2 {
+            if code == '?' || code == terminal.KEY_ESCAPE {
+                s.page = 0
+            } else if code == 'q' || code == 3 {
+                s.confirm = true
+                s.notice = "quit? y = yes, any other key = no"
+            }
+            return .Redraw
+        }
+        if s.typing {
+            return type_key(mut s, code)
+        }
+        // Tab (code 9) switches between the browse list and the downloads page.
+        if code == 9 {
+            s.page = 1 - s.page
+            return .Redraw
+        }
+        // On the downloads page, r marks the failed items again (enter on the browse page starts them).
+        if s.page == 1 && code == 'r' {
+            if s.retry.len() > 0 && !s.running {
+                for i in s.retry.clone() {
+                    if !s.marked[i] {
+                        s.marked[i] = true
+                        let _ = cmds.send(move Command.Toggle { index: i })
+                    }
+                }
+                s.notice = "${s.retry.len()} failed items are marked again; enter on the browse page starts them"
+                s.retry = []
+            }
+            return .Redraw
+        }
+        // The downloads page only answers to q and Escape.
+        if s.page == 1 && code != 'q' && code != terminal.KEY_ESCAPE {
+            return .None
+        }
+        if code == terminal.KEY_UP {
+            State.move_cursor(mut s, -1)
+        } else if code == terminal.KEY_DOWN {
+            State.move_cursor(mut s, 1)
+        } else if code == ' ' {
+            if State.toggle(mut s) is .Some(index) {
+                let _ = cmds.send(move Command.Toggle { index: index })
+            }
+        } else if code == 'a' {
+            let vis = State.visible(s.clone())
+            let chosen = count_visible_marked(s.clone(), vis.clone())
+            let open_unmarked = chosen < vis.len()
+            for i in vis {
+                if !s.done[i] && !s.running && s.marked[i] != open_unmarked {
+                    s.marked[i] = open_unmarked
+                    let _ = cmds.send(move Command.Toggle { index: i })
+                }
+            }
+        } else if code == '/' {
+            s.typing = true
+            s.input = "/"
+            s.notice = ""
+        } else if code == terminal.KEY_PAGE_UP {
+            State.move_cursor(mut s, 0 - VISIBLE_ROWS.to_i64())
+        } else if code == terminal.KEY_PAGE_DOWN {
+            State.move_cursor(mut s, VISIBLE_ROWS.to_i64())
+        } else if code == terminal.KEY_HOME {
+            s.cursor = 0
+        } else if code == terminal.KEY_END {
+            let n = State.visible(s.clone()).len()
+            if n > 0 {
+                s.cursor = n - 1
+            }
+        } else if code == '?' {
+            s.page = 2
+        } else if code == terminal.KEY_ENTER {
+            if !s.running && State.chosen_count(s.clone()) > 0 {
+                let size = fmt_bytes(State.planned_size(s.clone()))
+                s.ask_start = true
+                s.notice = "download ${State.chosen_count(s.clone())} items, $size? y = yes, any other key = no"
+            }
+        } else if code == 'q' || code == terminal.KEY_ESCAPE || code == 3 {
+            s.confirm = true
+            s.notice = "quit? y = yes, any other key = no"
         }
         return .Redraw
     }
     .None
+}
+
+/// Keys while the command line is open: typing, Backspace, Enter runs the command, Escape cancels.
+pub fn type_key(mut s: State, code: u32) -> tui.Action {
+    if code == terminal.KEY_ESCAPE {
+        s.typing = false
+        s.input = ""
+    } else if code == terminal.KEY_ENTER {
+        let line = s.input.clone()
+        s.typing = false
+        s.input = ""
+        return run_command(mut s, line)
+    } else if code == terminal.KEY_BACKSPACE {
+        s.input = drop_last(s.input.clone())
+        if s.input.is_empty() {
+            s.typing = false
+        }
+    } else if code >= 32 && code < 127 {
+        let c = std.text.from_scalar(code)
+        s.input = "${s.input}$c"
+    }
+    tui.Action.Redraw
+}
+
+/// Runs one slash command: /search <text>, /clear, /playlists, /quit.
+pub fn run_command(mut s: State, line: str) -> tui.Action {
+    let parts = line.trim().split(" ")
+    let cmd = parts[0].clone()
+    if cmd == "/quit" {
+        s.confirm = true
+        s.notice = "quit? y = yes, any other key = no"
+        return tui.Action.Redraw
+    }
+    if cmd == "/clear" {
+        s.query = ""
+        s.cursor = 0
+        return tui.Action.Redraw
+    }
+    if cmd == "/search" {
+        let q = ""
+        for k in 1..parts.len() {
+            if k > 1 {
+                q.push(" ")
+            }
+            q.push(parts[k].clone())
+        }
+        s.query = q
+        s.cursor = 0
+        return tui.Action.Redraw
+    }
+    if cmd == "/playlists" {
+        s.notice = "playlists: run 'jellydl playlists' and 'jellydl playlist <id>' in a terminal"
+        return tui.Action.Redraw
+    }
+    s.notice = "unknown command: $cmd  (try /search, /clear, /quit)"
+    tui.Action.Redraw
+}
+
+/// Number of marked items among the visible ones.
+pub fn count_visible_marked(s: State, vis: Vec<u64>) -> u64 {
+    let n: u64 = 0
+    for i in vis {
+        if s.marked[i] {
+            n = n + 1
+        }
+    }
+    n
+}
+
+/// The text without its last byte. Input is ASCII only, so a byte is a character.
+pub fn drop_last(text: str) -> str {
+    let out = ""
+    let n = text.len()
+    for i in 0..n.saturating_sub(1) {
+        out.push_byte(text.byte(i))
+    }
+    out
 }

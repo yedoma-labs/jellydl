@@ -1,7 +1,7 @@
 namespace jellydl.tui
 
 fn movie(id: str, name: str) -> jellydl.jellyfin.Item {
-    jellydl.jellyfin.Item { id: id.clone(), name: name.clone(), kind: "Movie", year: Option.Some(2020), series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.Some("mkv"), collection_type: Option.None }
+    jellydl.jellyfin.Item { id: id.clone(), name: name.clone(), kind: "Movie", year: Option.Some(2020), series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.Some("mkv"), collection_type: Option.None, media: Option.None }
 }
 
 test "cursor stays inside the list" {
@@ -14,12 +14,40 @@ test "cursor stays inside the list" {
 
 test "downloaded items cannot be marked and are not counted" {
     let s = State.new([movie("a", "One"), movie("b", "Two")], [true, false])
-    assert !State.toggle(mut s)
+    assert State.toggle(mut s) is .None
     assert !s.marked[0]
     State.move_cursor(mut s, 1)
-    assert State.toggle(mut s)
+    assert State.toggle(mut s) is .Some(1)
     assert s.marked[1]
     assert State.chosen_count(s.clone()) == 1
+}
+
+test "the filter narrows the visible rows and the cursor follows them" {
+    let s = State.new([movie("a", "Nimbus Quarry"), movie("b", "Velvet Meridian"), movie("c", "Lantern Nimbus")], [false, false, false])
+    s.query = "nimbus"
+    assert State.visible(s.clone()) == [0, 2]
+    s.query = "NIMBUS"
+    assert State.visible(s.clone()) == [0, 2]
+    State.move_cursor(mut s, 1)
+    assert State.toggle(mut s) is .Some(2)
+    assert s.marked[2]
+}
+
+test "typed commands set the filter and quit" {
+    let s = State.new([movie("a", "One")], [false])
+    assert run_command(mut s, "/search velvet") is tui.Action.Redraw
+    assert s.query == "velvet"
+    assert run_command(mut s, "/clear") is tui.Action.Redraw
+    assert s.query == ""
+    assert run_command(mut s, "/nope") is tui.Action.Redraw
+    assert std.text.contains(s.notice.clone(), "unknown command")
+    assert run_command(mut s, "/quit") is tui.Action.Redraw
+    assert s.confirm
+}
+
+test "drop_last removes one byte" {
+    assert drop_last("/sea") == "/se"
+    assert drop_last("") == ""
 }
 
 test "row text shows the mark and the year" {

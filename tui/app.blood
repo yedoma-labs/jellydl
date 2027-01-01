@@ -8,7 +8,7 @@ namespace jellydl.tui
 
 /// What the worker reports back to the screen.
 @derive(Copy) pub enum Msg {
-    Progress { index: u64, done: u64, total: u64 },
+    Progress { index: u64, done: u64, total: u64, at: i64 },
     Finished { index: u64 },
     Failed { index: u64 },
     Idle,
@@ -27,6 +27,66 @@ pub struct State {
     pub want: u64,
     pub finished: u64,
     pub failed: u64,
+    /// Filter from `/search`; empty shows every item.
+    pub query: str,
+    /// The command line while it is being typed (starts with "/").
+    pub input: str,
+    pub typing: bool,
+    /// Last message for the user, such as an unknown command.
+    pub notice: str,
+    /// 0 = browse list, 1 = downloads page. Tab switches between them.
+    pub page: u64,
+    /// One line per finished or failed file in this session, oldest first.
+    pub log: Vec<str>,
+    /// True while the "quit? y/n" question is open.
+    pub confirm: bool,
+    /// Speed of the running file in bytes per second, from the last two progress reports of that file.
+    pub speed: u64,
+    pub prev_at: i64,
+    pub prev_got: u64,
+    pub prev_index: u64,
+    /// Total bytes of the batch that was started, and how many of those are finished.
+    pub batch_total: u64,
+    pub batch_done: u64,
+    /// True while the "download N items? y/n" question is open.
+    pub ask_start: bool,
+    /// Indices of the items that failed in the last batch; `r` on the downloads page marks them again.
+    pub retry: Vec<u64>,
+}
+
+/// Bytes of all marked items that are not downloaded yet.
+pub fn State.planned_size(s: State) -> u64 {
+    let total: u64 = 0
+    for i in 0..s.items.len() {
+        if s.marked[i] && !s.done[i] {
+            total = total + item_size(s.items[i].clone())
+        }
+    }
+    total
+}
+
+/// File size of an item in bytes, 0 when the server did not report it.
+pub fn item_size(it: jellydl.jellyfin.Item) -> u64 {
+    if it.media is .Some(list) {
+        if list.len() > 0 { list[0].size ?? 0 } else { 0 }
+    } else {
+        0
+    }
+}
+
+/// Starts the size and speed bookkeeping for the marked, not yet downloaded items.
+pub fn State.begin_batch(mut s: State) {
+    let total: u64 = 0
+    for i in 0..s.items.len() {
+        if s.marked[i] && !s.done[i] {
+            total = total + item_size(s.items[i].clone())
+        }
+    }
+    s.batch_total = total
+    s.batch_done = 0
+    s.speed = 0
+    s.prev_at = 0
+    s.retry = []
 }
 
 pub fn State.new(move items: Vec<jellydl.jellyfin.Item>, move done: Vec<bool>) -> State {
@@ -34,12 +94,38 @@ pub fn State.new(move items: Vec<jellydl.jellyfin.Item>, move done: Vec<bool>) -
     for _ in 0..items.len() {
         marked.push(false)
     }
-    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0 }
+    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0, query: "", input: "", typing: false, notice: "", page: 0, log: [], confirm: false, speed: 0, prev_at: 0, prev_got: 0, prev_index: 0, batch_total: 0, batch_done: 0, ask_start: false, retry: [] }
 }
 
-/// Moves the cursor by `delta`, staying inside the list.
+/// ASCII lowercase. Other bytes are kept as they are.
+pub fn lower_ascii(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out
+}
+
+/// Indices of the items that match the current filter, in list order. The cursor moves over these.
+pub fn State.visible(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let q = lower_ascii(s.query.clone())
+    for i in 0..s.items.len() {
+        if q.is_empty() || std.text.contains(lower_ascii(s.items[i].name.clone()), q.clone()) {
+            out.push(i)
+        }
+    }
+    out
+}
+
+/// Moves the cursor by `delta`, staying inside the visible list.
 pub fn State.move_cursor(mut s: State, delta: i64) {
-    let n = s.items.len()
+    let n = State.visible(s.clone()).len()
     if n == 0 {
         s.cursor = 0
         return ()
@@ -47,13 +133,15 @@ pub fn State.move_cursor(mut s: State, delta: i64) {
     s.cursor = std.num.clamp(s.cursor.to_i64() + delta, 0, n.to_i64() - 1).to_u64()
 }
 
-/// Toggles the mark on the row under the cursor. Downloaded rows and rows in progress stay as they are.
-pub fn State.toggle(mut s: State) -> bool {
-    if s.items.len() == 0 { return false }
-    let i = s.cursor
-    if s.done[i] || s.running { return false }
+/// Toggles the mark on the row under the cursor and returns that item's index. Downloaded rows
+/// and rows in progress stay as they are.
+pub fn State.toggle(mut s: State) -> Option<u64> {
+    let vis = State.visible(s.clone())
+    if vis.len() == 0 { return Option<u64>.None }
+    let i = vis[s.cursor]
+    if s.done[i] || s.running { return Option<u64>.None }
     s.marked[i] = !s.marked[i]
-    true
+    Option<u64>.Some(i)
 }
 
 /// Number of marked rows that are not downloaded yet.
@@ -93,7 +181,13 @@ pub fn count_true(flags: Vec<bool>) -> u64 {
 
 /// Applies one worker report to the state.
 pub fn State.apply(mut s: State, msg: Msg) {
-    if msg is .Progress { index, done, total } {
+    if msg is .Progress { index, done, total, at } {
+        if index == s.prev_index && s.prev_at > 0 && at > s.prev_at && done >= s.prev_got {
+            s.speed = (done - s.prev_got) * 1000000000 / (at - s.prev_at).to_u64()
+        }
+        s.prev_index = index
+        s.prev_at = at
+        s.prev_got = done
         s.current = index
         s.got = done
         s.want = total
@@ -101,9 +195,14 @@ pub fn State.apply(mut s: State, msg: Msg) {
         s.done[index] = true
         s.marked[index] = false
         s.finished = s.finished + 1
+        s.batch_done = s.batch_done + item_size(s.items[index].clone())
+        s.prev_at = 0
+        s.log.push("✓ ${s.items[index].name}")
     } else if msg is .Failed { index } {
         s.marked[index] = false
         s.failed = s.failed + 1
+        s.retry.push(index)
+        s.log.push("✗ ${s.items[index].name}")
     } else {
         s.running = false
     }
