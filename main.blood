@@ -18,7 +18,7 @@ Commands:
 }
 
 /// Runs one command. The caller provides the network stack, the client policy and the services.
-fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client, http.HostLookup, http.Tls, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, std.json.Bad, jellydl.cli.AppError, jellydl.download.DownloadError } {
+fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client, http.HostLookup, http.Tls, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, std.json.Bad, jellydl.cli.AppError, jellydl.download.DownloadError } {
     // No command opens the full-screen browser.
     let cmd = if args.len() == 0 { "tui" } else { args[0].clone() }
     let rest: Vec<str> = if args.len() == 0 { Vec.new<str>() } else { args.slice(1, args.len()) }
@@ -108,7 +108,7 @@ fn report(msg: str) -> u8 needs { std.sys.Stdio } {
 
 /// Turns every failure into one readable line. Technical detail stays out of it.
 pub fn main() -> u8 needs { std.sys.Stdio } {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys } {
         try {
             let args = std.os.args()
             let home = std.sys.Env.var("HOME") ?? "."
