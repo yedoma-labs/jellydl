@@ -1,0 +1,67 @@
+namespace jellydl.cli
+
+/// Download worker. It runs as a task next to the screen: it keeps its own marks, starts
+/// downloads when asked and reports progress through the screen's channel.
+fn worker(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds: std.sync.Channel<jellydl.tui.Command>, rx: std.sync.Channel<jellydl.tui.Msg>) -> u64 needs { std.sys.Fs, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } {
+    let out = rx.sink()
+    let marks: Vec<bool> = []
+    for _ in 0..items.len() {
+        marks.push(false)
+    }
+    let count: u64 = 0
+    loop {
+        let cmd = try { cmds.recv()? } catch { _ => break }
+        if cmd is .Toggle { index } {
+            if !done[index] {
+                marks[index] = !marks[index]
+            }
+        } else {
+            for i in 0..items.len() {
+                if marks[i] && !done[i] {
+                    marks[i] = false
+                    let index = i
+                    let ok = try {
+                        fetch_item(ctx.clone(), items[i].clone(), false, { (d: u64, t: u64) -> () => { let _ = out.try_send(jellydl.tui.Msg.Progress { index: index, done: d, total: t }) } })?
+                        true
+                    } catch { _ => false }
+                    if ok {
+                        done[i] = true
+                        count = count + 1
+                        let _ = out.send(move jellydl.tui.Msg.Finished { index: index })
+                    } else {
+                        let _ = out.send(move jellydl.tui.Msg.Failed { index: index })
+                    }
+                }
+            }
+            let _ = out.send(move jellydl.tui.Msg.Idle)
+        }
+    }
+    std.sync.Sink.release(move out)
+    count
+}
+
+/// Full-screen browser. Downloads run in a worker task while the screen stays responsive.
+pub fn browse(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, done: Vec<bool>) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError, jellydl.download.DownloadError } {
+    let cmds = std.sync.Channel.new<jellydl.tui.Command>(1024)
+    let rx = std.sync.Channel.new<jellydl.tui.Msg>(1024)
+    let cmd_sink = cmds.sink()
+    let config = tui.RunConfig { title: "jellydl" }
+    let rt = tui.Runtime.new<jellydl.tui.Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config.clone())
+    let wake = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let state = jellydl.tui.State.new(items.clone(), done.clone())
+    scope {
+        let t = fork { worker(ctx.clone(), items.clone(), mut done.clone(), cmds, rx) }
+        let _code = tui.run(
+            mut rt, mut state, config, wake, rx,
+            { mut s, mut v => jellydl.tui.draw(s, mut v) },
+            { mut s, move msg => { jellydl.tui.State.apply(mut s, msg); tui.Action.Redraw } },
+            { mut s, ev, _ => jellydl.tui.on_key(mut s, ev, cmd_sink) },
+        )
+        std.sync.Sink.release(move cmd_sink)
+        let _count = std.tasks.Task.join_ok(move t)
+    }
+    std.sync.Channel.release(move rx)
+    std.sync.Channel.release(move cmds)
+    say("downloaded ${state.finished}, failed ${state.failed}")?
+}

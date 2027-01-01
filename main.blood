@@ -1,0 +1,138 @@
+namespace jellydl
+
+pub fn usage() -> str {
+    "jellydl - download Jellyfin media, resumable and never twice
+
+Commands:
+  jellydl                           open the browser: mark items and download them
+  login <server-url> <user>         sign in (password from JELLYDL_PASSWORD or stdin)
+  libs                              list libraries
+  search <term>                     search movies, series, albums and tracks
+  get <id>...                       download items or whole containers
+  watch <id>...                     queue a container for 'sync'
+  unwatch <id>...                   remove a container from the sync queue
+  sync                              download new files of queued containers
+  mark <id>... / unmark <id>...     record items as downloaded, or forget that
+  status                            show server, root and counts
+"
+}
+
+/// Runs one command. The caller provides the network stack, the client policy and the services.
+fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client, http.HostLookup, http.Tls, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, std.json.Bad, jellydl.cli.AppError, jellydl.download.DownloadError } {
+    // No command opens the full-screen browser.
+    let cmd = if args.len() == 0 { "tui" } else { args[0].clone() }
+    let rest: Vec<str> = if args.len() == 0 { Vec.new<str>() } else { args.slice(1, args.len()) }
+    if cmd == "tui" {
+        let ctx = jellydl.cli.load_ctx(dir.clone())?
+        let items = jellydl.cli.catalog(ctx.clone())?
+        let ledger = jellydl.store.load_ledger(dir.clone())?
+        let done: Vec<bool> = []
+        for item in items.clone() {
+            done.push(ledger.contains(ctx.config.server.clone(), item.id.clone()))
+        }
+        jellydl.cli.browse(ctx, items, done)?
+        return ()
+    }
+    if cmd == "login" {
+        if rest.len() < 2 {
+            fail .Usage { text: "login <server-url> <user>" }
+        }
+        let password = std.sys.Env.var("JELLYDL_PASSWORD") ?? std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?.trim()
+        jellydl.cli.login(dir.clone(), rest[0].clone(), rest[1].clone(), home.clone(), password)?
+        return ()
+    }
+    let ctx = jellydl.cli.load_ctx(dir.clone())?
+    if cmd == "libs" {
+        for item in jellydl.jellyfin.libraries(ctx.session.clone(), ctx.config.device_id.clone())?.items {
+            jellydl.cli.say("${item.name}  (${item.collection_type ?? "mixed"})  ${item.id}")?
+        }
+    } else if cmd == "search" {
+        if rest.is_empty() {
+            fail .Usage { text: "search <term>" }
+        }
+        let page = jellydl.jellyfin.children(ctx.session.clone(), ctx.config.device_id.clone(), "", "Movie,Series,Episode,Audio,MusicAlbum", rest[0].clone())?
+        let ledger = jellydl.store.load_ledger(dir.clone())?
+        for item in page.items {
+            let mark = if ledger.contains(ctx.config.server.clone(), item.id.clone()) { "✓" } else { " " }
+            jellydl.cli.say("$mark ${item.kind}  ${item.name}  ${item.id}")?
+        }
+    } else if cmd == "get" {
+        for id in rest {
+            let item = jellydl.jellyfin.item(ctx.session.clone(), ctx.config.device_id.clone(), id.clone())?
+            if jellydl.jellyfin.is_file_item(item.kind.clone()) {
+                jellydl.cli.download_one(ctx.clone(), item, false)?
+            } else {
+                for file in jellydl.cli.expand(ctx.clone(), id.clone())? {
+                    jellydl.cli.download_one(ctx.clone(), file, false)?
+                }
+            }
+        }
+    } else if cmd == "watch" || cmd == "unwatch" {
+        let mut_ids = jellydl.store.load_watch(dir.clone())?
+        let kept: Vec<str> = []
+        for w in mut_ids {
+            if !rest.contains(w.clone()) { kept.push(w.clone()) }
+        }
+        if cmd == "watch" {
+            for id in rest { kept.push(id.clone()) }
+        }
+        jellydl.store.save_watch(dir.clone(), kept)?
+    } else if cmd == "sync" {
+        for w in jellydl.store.load_watch(dir.clone())? {
+            for file in jellydl.cli.expand(ctx.clone(), w)? {
+                jellydl.cli.download_one(ctx.clone(), file, false)?
+            }
+        }
+    } else if cmd == "mark" || cmd == "unmark" {
+        let ledger = jellydl.store.load_ledger(dir.clone())?
+        for id in rest {
+            if cmd == "mark" { ledger.mark(ctx.config.server.clone(), id.clone()) } else { ledger.unmark(ctx.config.server.clone(), id.clone()) }
+        }
+        jellydl.store.save_ledger(dir.clone(), ledger)?
+    } else if cmd == "status" {
+        let ledger = jellydl.store.load_ledger(dir.clone())?
+        let watched = jellydl.store.load_watch(dir.clone())?
+        jellydl.cli.say("Server: ${ctx.config.server}")?
+        jellydl.cli.say("Root: ${ctx.config.root}")?
+        jellydl.cli.say("Downloaded: ${ledger.len()}  Queued for sync: ${watched.len()}")?
+    } else {
+        std.sys.Stdio.write_out(usage())?
+    }
+}
+
+/// Prints one line on stderr and ends with exit status 1.
+fn report(msg: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("jellydl: $msg")
+    1
+}
+
+/// Turns every failure into one readable line. Technical detail stays out of it.
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+        try {
+            let args = std.os.args()
+            let home = std.sys.Env.var("HOME") ?? "."
+            let dir = "$home/.config/jellydl"
+            let stored = jellydl.store.load_config(dir.clone())?
+            // The client talks only to the configured server. Plain http:// and private
+            // addresses are allowed for that server, and only when its URL says so.
+            let target = if args.len() > 1 && args[0] == "login" { args[1].clone() } else { stored.server.clone() }
+            let cfg = http.ClientReactorConfig { allow_http: target.starts_with("http://"), allow_private_ips: true, max_idle_per_host: 8 }
+            provide { tls.awslc.Sys, tls.awslc.Live, http.tls.Live, http.DnsLookup, http.HostLookup.Cached(60_000_000_000), http.Client.Reactor(cfg) } {
+                run(args, home, dir, stored)?
+            }
+            0
+        } catch {
+            jellydl.cli.AppError.NotLoggedIn => report("not signed in. First run: jellydl login <server-url> <user>"),
+            jellydl.cli.AppError.NotFound { id } => report("no item with ID $id"),
+            jellydl.cli.AppError.Usage { text } => report("usage: $text"),
+            jellydl.download.DownloadError.Status { code } => report("the server answered with HTTP $code; the file cannot be downloaded this way"),
+            jellydl.download.DownloadError.BadRange { have } => report("the server does not continue at byte $have; the download starts over"),
+            jellydl.download.DownloadError.Short { got, want } => report("connection lost after $got of $want bytes. Run again to resume"),
+            http.ClientError.Response { status, .. } => report("the server answered with HTTP $status"),
+            http.ClientError.Request { url, .. } => report("no connection to $url. Check the server address and your network"),
+            std.Malformed { .. } => report("unexpected answer from the server or a damaged local file"),
+            _ => report("unknown error"),
+        }
+    }
+}
