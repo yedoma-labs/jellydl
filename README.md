@@ -2,6 +2,8 @@
 
 Downloads movies, series and music from a Jellyfin server. Downloads can be stopped and resumed later, and every file is downloaded only once.
 
+![Demo of the browser: marking three movies and downloading them](docs/demo.gif)
+
 ## Usage
 
 ```sh
@@ -28,6 +30,15 @@ The root folder is set by `root=` in `~/.config/jellydl/config`.
 - `~/.config/jellydl/config`: server, user ID, token (mode 0600), root folder. The password is never stored.
 - `~/.config/jellydl/ledger`: downloaded items, per server.
 - Unfinished files are kept as `<file>.part` next to the target and are resumed on the next run.
+
+## Demo
+
+`docs/demo.gif` is recorded with [VHS](https://github.com/charmbracelet/vhs) from `demo/demo.tape`. It runs against a small mock server (`demo/mock_jellyfin.py`, standard library only). To regenerate it after a change:
+
+```sh
+brew install vhs   # or see the VHS README for other systems
+demo/record.sh     # needs blood and python3 on PATH
+```
 
 ## Development
 
