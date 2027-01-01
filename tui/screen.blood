@@ -331,7 +331,7 @@ pub fn on_key(mut s: State, ev: terminal.Event, cmds: std.sync.Sink<Command>) ->
             let chosen = count_visible_marked(s.clone(), vis.clone())
             let open_unmarked = chosen < vis.len()
             for i in vis {
-                if !s.done[i] && !s.running && s.marked[i] != open_unmarked {
+                if !s.done[i] && s.marked[i] != open_unmarked {
                     s.marked[i] = open_unmarked
                     let _ = cmds.send(move Command.Toggle { index: i })
                 }

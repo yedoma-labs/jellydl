@@ -194,7 +194,7 @@ pub fn State.toggle(mut s: State) -> Option<u64> {
     let vis = State.visible(s.clone())
     if vis.len() == 0 { return Option<u64>.None }
     let i = vis[s.cursor]
-    if s.done[i] || s.running { return Option<u64>.None }
+    if s.done[i] { return Option<u64>.None }
     s.marked[i] = !s.marked[i]
     Option<u64>.Some(i)
 }

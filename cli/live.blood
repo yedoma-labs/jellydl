@@ -9,8 +9,16 @@ fn worker(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds
         marks.push(false)
     }
     let count: u64 = 0
+    // Commands that arrive while a file is downloading are read by the cancel check. Those
+    // other than Cancel are parked here and handled in the loop below, in order.
+    let held = std.sync.Channel.new<jellydl.tui.Command>(256)
+    let held_in = held.sink()
     loop {
-        let cmd = try { cmds.recv()? } catch { _ => break }
+        let cmd = if held.try_recv() is .Ok(parked) {
+            parked
+        } else {
+            try { cmds.recv()? } catch { _ => break }
+        }
         if cmd is .Toggle { index } {
             if !done[index] {
                 marks[index] = !marks[index]
@@ -26,10 +34,10 @@ fn worker(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds
                         // A playlist row downloads every file of the playlist; files already in the ledger are skipped.
                         if items[i].kind == "Playlist" {
                             for f in jellydl.cli.expand_playlist(ctx.clone(), items[i].id.clone())? {
-                                fetch_item(ctx.clone(), f.clone(), false, { (d: u64, t: u64) -> bool => { let _ = out.try_send(jellydl.tui.Msg.Progress { index: index, done: d, total: t, at: std.time.wall_ns() }); let _w = waker.wake(); if cmds.try_recv() is .Ok(c) { if c is .Cancel { false } else { true } } else { true } } })?
+                                fetch_item(ctx.clone(), f.clone(), false, { (d: u64, t: u64) -> bool => { let _ = out.try_send(jellydl.tui.Msg.Progress { index: index, done: d, total: t, at: std.time.wall_ns() }); let _w = waker.wake(); if cmds.try_recv() is .Ok(c) { if c is .Cancel { false } else { let _p = held_in.try_send(c); true } } else { true } } })?
                             }
                         } else {
-                            fetch_item(ctx.clone(), items[i].clone(), false, { (d: u64, t: u64) -> bool => { let _ = out.try_send(jellydl.tui.Msg.Progress { index: index, done: d, total: t, at: std.time.wall_ns() }); let _w = waker.wake(); if cmds.try_recv() is .Ok(c) { if c is .Cancel { false } else { true } } else { true } } })?
+                            fetch_item(ctx.clone(), items[i].clone(), false, { (d: u64, t: u64) -> bool => { let _ = out.try_send(jellydl.tui.Msg.Progress { index: index, done: d, total: t, at: std.time.wall_ns() }); let _w = waker.wake(); if cmds.try_recv() is .Ok(c) { if c is .Cancel { false } else { let _p = held_in.try_send(c); true } } else { true } } })?
                         }
                         0u64
                     } catch {
@@ -76,6 +84,8 @@ fn worker(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds
         }
     }
     std.sync.Sink.release(move out)
+    std.sync.Sink.release(move held_in)
+    std.sync.Channel.release(move held)
     count
 }
 
