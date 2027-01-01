@@ -1,0 +1,58 @@
+namespace jellydl.core
+
+/// Records what has been downloaded completely. A key is "server\titem", so
+/// the same item on two servers counts separately.
+pub struct Ledger {
+    keys: Set<str>,
+}
+
+pub fn Ledger.new() -> Ledger {
+    Ledger { keys: Set.new<str>() }
+}
+
+pub fn ledger_key(server: str, item: str) -> str {
+    "$server\t$item"
+}
+
+pub fn Ledger.contains(l: Ledger, server: str, item: str) -> bool {
+    l.keys.contains(ledger_key(server, item))
+}
+
+pub fn Ledger.mark(mut l: Ledger, server: str, item: str) {
+    let _ = l.keys.insert(ledger_key(server, item))
+}
+
+pub fn Ledger.unmark(mut l: Ledger, server: str, item: str) {
+    let _ = l.keys.remove(ledger_key(server, item))
+}
+
+/// One key per line, sorted so that the file diffs cleanly.
+pub fn Ledger.encode(l: Ledger) -> str {
+    let keys: Vec<str> = []
+    for k in l.keys.items_view() {
+        keys.push(k.clone())
+    }
+    keys.sort()
+    let out = ""
+    for k in keys {
+        out.push(k)
+        out.push("\n")
+    }
+    out
+}
+
+pub fn Ledger.decode(text: str) -> Ledger {
+    let l = Ledger.new()
+    for line in text.lines() {
+        let t = line.trim()
+        if !t.is_empty() && t.contains("\t") {
+            let _ = l.keys.insert(t.clone())
+        }
+    }
+    l
+}
+
+/// Number of completed downloads on record.
+pub fn Ledger.len(l: Ledger) -> u64 {
+    l.keys.len()
+}

@@ -1,0 +1,33 @@
+namespace jellydl.core
+
+/// What to do with a partial file `<target>.part`, given the size already on
+/// disk and the size the server reports.
+@derive(Copy, Eq) pub enum Resume {
+    /// Nothing usable on disk: start from byte 0.
+    Fresh,
+    /// Continue at this byte offset with a `Range: bytes=N-` request.
+    Continue { from: u64 },
+    /// The partial file is already complete: only rename it.
+    Complete,
+}
+
+/// Decides how to continue. A partial file larger than the server's size
+/// cannot be trusted and is discarded.
+pub fn resume_plan(part_len: u64, total: u64) -> Resume {
+    if part_len == 0 || total == 0 {
+        return .Fresh
+    }
+    if part_len == total {
+        return .Complete
+    }
+    if part_len < total {
+        return .Continue { from: part_len }
+    }
+    .Fresh
+}
+
+/// Checks the status of a ranged reply. `206` is only usable when it starts
+/// exactly at `from`; anything else means the whole body must be read again.
+pub fn accept_range_reply(status: u64, content_range_start: u64, from: u64) -> bool {
+    status == 206 && content_range_start == from
+}

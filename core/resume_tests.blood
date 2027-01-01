@@ -1,0 +1,15 @@
+namespace jellydl.core
+
+test "resume plan covers empty, partial, complete and oversized files" {
+    assert resume_plan(0, 100) == .Fresh
+    assert resume_plan(40, 100) == .Continue { from: 40 }
+    assert resume_plan(100, 100) == .Complete
+    assert resume_plan(120, 100) == .Fresh
+    assert resume_plan(10, 0) == .Fresh
+}
+
+test "only a 206 that starts at the requested offset is accepted" {
+    assert accept_range_reply(206, 40, 40)
+    assert !accept_range_reply(200, 0, 40)
+    assert !accept_range_reply(206, 0, 40)
+}

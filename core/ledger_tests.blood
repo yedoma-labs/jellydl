@@ -1,0 +1,15 @@
+namespace jellydl.core
+
+test "ledger marks, unmarks and round-trips" {
+    let l = Ledger.new()
+    assert !l.contains("srv", "item1")
+    l.mark("srv", "item1")
+    l.mark("srv", "item2")
+    assert l.contains("srv", "item1")
+    assert !l.contains("other", "item1")
+    let text = l.encode()
+    let back = Ledger.decode(text)
+    assert back.contains("srv", "item2")
+    back.unmark("srv", "item2")
+    assert !back.contains("srv", "item2")
+}
