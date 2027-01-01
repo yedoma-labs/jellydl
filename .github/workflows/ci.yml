@@ -15,7 +15,10 @@ jobs:
           - { os: ubuntu-24.04-arm, asset: jellydl-linux-arm64 }
           - { os: macos-latest, asset: jellydl-macos-arm64 }
           - { os: windows-latest, asset: jellydl-windows-x64.exe }
+          - { os: macos-latest, asset: jellydl-macos-x64, target: x86_64-apple-macosx15.0 }
     runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,4 +43,5 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $exe.DirectoryName
       - run: blood check
       - run: blood test
-      - run: blood build jellydl.main --release -o ${{ matrix.asset }}
+      - shell: bash
+        run: blood build jellydl.main --release ${TARGET:+--target "$TARGET"} -o ${{ matrix.asset }}

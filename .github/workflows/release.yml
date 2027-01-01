@@ -13,26 +13,44 @@ jobs:
       matrix:
         include:
           - { os: macos-latest, asset: jellydl-macos-arm64 }
-          - { os: macos-15-intel, asset: jellydl-macos-x64 }
+          - { os: macos-latest, asset: jellydl-macos-x64, target: x86_64-apple-macosx15.0 }
           - { os: ubuntu-latest, asset: jellydl-linux-x64 }
           - { os: ubuntu-24.04-arm, asset: jellydl-linux-arm64 }
           - { os: windows-latest, asset: jellydl-windows-x64.exe }
     runs-on: ${{ matrix.os }}
     env:
       ASSET: ${{ matrix.asset }}
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - if: runner.os != 'Windows'
         run: scripts/install-blood.sh
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'blood.zip'
+          Invoke-WebRequest -Uri 'https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-windows-x86_64.zip' -OutFile $zip
+          $sumsFile = Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt'
+          Invoke-WebRequest -Uri 'https://github.com/anomalyco/blood/releases/download/v0.0.30/SHA256SUMS.txt' -OutFile $sumsFile
+          $line = Get-Content -Path $sumsFile | Where-Object { $_ -match 'windows-x86_64\.zip$' } | Select-Object -First 1
+          if (-not $line) { throw "no checksum line for the blood zip" }
+          $want = $line.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)[0]
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $want.ToLower()) { throw "checksum mismatch for blood zip" }
+          $dir = Join-Path $env:RUNNER_TEMP 'blood'
+          Expand-Archive -Path $zip -DestinationPath $dir
+          $exe = Get-ChildItem -Path $dir -Recurse -Filter blood.exe | Select-Object -First 1
+          Add-Content -Path $env:GITHUB_PATH -Value $exe.DirectoryName
       - name: Check that tag and package have the same version
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
           grep -qF "version: \"$version\"" package.blood
       - run: blood check && blood test
-      - run: blood build jellydl.main --release -o "$ASSET"
+      - shell: bash
+        run: blood build jellydl.main --release ${TARGET:+--target "$TARGET"} -o "$ASSET"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
