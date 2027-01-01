@@ -27,11 +27,22 @@ test "initialize announces the tools capability and the server version" {
     assert answer.contains("\"name\":\"jellydl\"")
 }
 
-test "tools/list offers status and ping, and no command that stops the daemon" {
+test "tools/list offers the read-only tools, and no command that stops the daemon or downloads" {
     let answer = respond("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
-    assert answer.contains("jellydl_status")
-    assert answer.contains("jellydl_ping")
+    for name in ["jellydl_status", "jellydl_ping", "jellydl_config", "jellydl_downloaded", "jellydl_watched", "jellydl_libraries", "jellydl_playlists", "jellydl_search", "jellydl_item", "jellydl_playlist"] {
+        assert answer.contains(name)
+    }
+    assert answer.contains("\"required\":[\"term\"]")
+    assert answer.contains("\"required\":[\"id\"]")
     assert !answer.contains("shutdown")
+    assert !answer.contains("jellydl_get")
+}
+
+test "string_arg reads only quoted arguments from params" {
+    let line = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"jellydl_search\",\"arguments\":{\"term\":\"nimbus\",\"limit\":5}}}"
+    assert string_arg(line.clone(), "term") == "nimbus"
+    assert string_arg(line.clone(), "limit") == ""
+    assert string_arg(line.clone(), "id") == ""
 }
 
 test "an unknown method is an error with the request id" {
