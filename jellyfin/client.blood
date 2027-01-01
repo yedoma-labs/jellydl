@@ -18,7 +18,7 @@ pub fn auth_header(device_id: str, token: str) -> str {
 pub fn login(base: str, device_id: str, username: str, password: str) -> Session needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
     let body = AuthBody { username: username.clone(), password: password.clone() }
     let req = http.ClientRequest.post("$base/Users/AuthenticateByName")
-        .with_header("X-Emby-Authorization", auth_header(device_id, ""))?
+        .with_header("Authorization", auth_header(device_id, ""))?
         .with_json(body)
     let reply: AuthReply = http.Client.execute(req)?.filter_status_ok()?.json<AuthReply>()?
     Session { base: base.clone(), token: reply.token, user_id: reply.user.id }
@@ -27,7 +27,7 @@ pub fn login(base: str, device_id: str, username: str, password: str) -> Session
 /// GETs `path` (starting with "/") from the server and decodes the JSON reply.
 pub fn get_json<T: std.Json>(s: Session, path: str, device_id: str) -> T needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
     let req = http.ClientRequest.get("${s.base}$path")
-        .with_header("X-Emby-Authorization", auth_header(device_id, s.token))?
+        .with_header("Authorization", auth_header(device_id, s.token))?
     http.Client.execute(req)?.filter_status_ok()?.json<T>()?
 }
 
@@ -41,13 +41,23 @@ pub fn libraries(s: Session, device_id: str) -> ItemPage needs { http.Client } f
 pub fn children(s: Session, device_id: str, parent: str, types: str, search: str) -> ItemPage needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
     let term = if search.is_empty() { "" } else { "&searchTerm=${query_escape(search)}" }
     let scope = if parent.is_empty() { "" } else { "&ParentId=${query_escape(parent)}" }
-    let path = "/Items?userId=${s.user_id}$scope&Recursive=true&IncludeItemTypes=$types&SortBy=SortName$term"
+    let path = "/Items?userId=${s.user_id}$scope&Recursive=true&IncludeItemTypes=$types&SortBy=SortName&Fields=MediaSources$term"
     get_json<ItemPage>(s, path, device_id)?
 }
 
 /// One item by id.
 pub fn item(s: Session, device_id: str, item_id: str) -> Item needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
     get_json<Item>(s, "/Users/${s.user_id}/Items/${query_escape(item_id)}", device_id)?
+}
+
+/// All playlists of the user.
+pub fn playlists(s: Session, device_id: str) -> ItemPage needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    children(s, device_id, "", "Playlist", "")?
+}
+
+/// The entries of one playlist, in playlist order.
+pub fn playlist_items(s: Session, device_id: str, playlist_id: str) -> ItemPage needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    get_json<ItemPage>(s, "/Playlists/${query_escape(playlist_id)}/Items?userId=${s.user_id}&Fields=MediaSources", device_id)?
 }
 
 /// Download URL of the original file for one item. The token is sent in the

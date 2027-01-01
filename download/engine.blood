@@ -48,7 +48,7 @@ pub fn fetch(job: Job, on_progress: (u64, u64) -> ()) -> Outcome
     std.sys.Fs.make_dir_all(job.dir)?
     let have = part_size(part)?
     let base = http.ClientRequest.get(job.url)
-        .with_header("X-Emby-Authorization", job.auth)?
+        .with_header("Authorization", job.auth)?
         .with_timeout(http.ClientTimeout.streaming())
     let req = if have > 0 { base.with_header("Range", "bytes=$have-")? } else { base }
     let s = http.HttpStream.open(req, http.StreamConfig { allow_http: job.allow_http, allow_private_ips: job.allow_private })?

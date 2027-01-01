@@ -25,6 +25,15 @@ pub struct Item {
     pub container: Option<str>,
     @std.Json(rename: "CollectionType", omit_empty: true)
     pub collection_type: Option<str>,
+    @std.Json(rename: "MediaSources", omit_empty: true)
+    pub media: Option<Vec<MediaSize>>,
+}
+
+/// The file size of one media source (requested with `Fields=MediaSources`).
+@derive(std.Json)
+pub struct MediaSize {
+    @std.Json(rename: "Size", omit_empty: true)
+    pub size: Option<u64>,
 }
 
 @derive(std.Json)
