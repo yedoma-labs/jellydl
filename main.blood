@@ -169,7 +169,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
             let target = if args.len() > 1 && args[0] == "login" { args[1].clone() } else { stored.server.clone() }
             let cfg = http.ClientReactorConfig { allow_http: target.starts_with("http://"), allow_private_ips: true, max_idle_per_host: 8 }
             provide { tls.awslc.Sys, tls.awslc.Live, http.tls.Live, http.DnsLookup, http.HostLookup.Cached(60_000_000_000), http.Client.Reactor(cfg) } {
-                run(args, home, dir, stored)?
+                if args.len() > 0 && args[0] == "daemon" {
+                    jellydl.daemon.serve(jellydl.daemon.socket_path(dir.clone()))?
+                } else if args.len() > 1 && args[0] == "ask" {
+                    let reply = jellydl.daemon.ask(jellydl.daemon.socket_path(dir.clone()), args[1].clone())?
+                    std.sys.Stdio.write_out("$reply\n")?
+                } else {
+                    run(args, home, dir, stored)?
+                }
             }
             0
         } catch {
@@ -185,6 +192,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
             http.ClientError.Response { status, .. } => report("the server answered with HTTP $status"),
             http.ClientError.Request { url, .. } => report("no connection to $url. Check the server address and your network"),
             std.Malformed { .. } => report("unexpected answer from the server or a damaged local file"),
+            std.os.Errno { .. } => report("no daemon answers on its socket. Start one with: jellydl daemon"),
             _ => report("unknown error"),
         }
     }

@@ -1,0 +1,11 @@
+namespace jellydl.daemon
+
+test "ping, status and shutdown have their answers" {
+    assert answer("ping") == "pong"
+    assert answer("  status  ") == "running"
+    assert answer("shutdown") == "bye"
+}
+
+test "an unknown command is named in the answer" {
+    assert answer("nope") == "unknown command: nope"
+}
