@@ -32,3 +32,9 @@ test "sizes and remaining time read well" {
     s.speed = 1048576
     assert fmt_eta(s.clone()) == "0:10"
 }
+
+test "tab completion shares the longest common prefix" {
+    assert common_prefix(["/search", "/sort"]) == "/s"
+    assert common_prefix(["/playlists"]) == "/playlists"
+    assert slash_commands().len() == 6
+}

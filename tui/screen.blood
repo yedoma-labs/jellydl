@@ -4,11 +4,31 @@ namespace jellydl.tui
 pub const VISIBLE_ROWS: u64 = 18
 
 /// One line describing the running batch, or the last result.
+/// The queue: marked items that have not started yet, in list order. The running file is not in it.
+pub fn queued_items(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.items.len() {
+        if s.marked[i] && !s.done[i] && !(s.running && i == s.current) {
+            out.push(i)
+        }
+    }
+    out
+}
+
+/// Total size of the queue in bytes.
+pub fn queued_size(s: State) -> u64 {
+    let total: u64 = 0
+    for i in queued_items(s.clone()) {
+        total = total + item_size(s.items[i].clone())
+    }
+    total
+}
+
 pub fn status_line(s: State) -> str {
     if s.running {
         let pct = if s.want > 0 { s.got * 100 / s.want } else { 0 }
-        let waiting = State.chosen_count(s.clone())
-        let waiting_size = fmt_bytes(State.planned_size(s.clone()))
+        let waiting = queued_items(s.clone()).len()
+        let waiting_size = fmt_bytes(queued_size(s.clone()))
         "downloading ${s.current + 1}: $pct%  ·  done ${s.finished}  ·  failed ${s.failed}  ·  waiting $waiting ($waiting_size)"
     } else if s.finished + s.failed > 0 {
         "finished ${s.finished}  ·  failed ${s.failed}"
@@ -18,6 +38,8 @@ pub fn status_line(s: State) -> str {
 }
 
 /// ANSI palette indices (0-15) used by the screen. The terminal's own theme decides the exact shades.
+/// How many queued items the downloads page lists before it says how many more there are.
+pub const QUEUE_ROWS: u64 = 5
 pub const RED: u8 = 1
 pub const GREEN: u8 = 2
 pub const YELLOW: u8 = 3
@@ -192,6 +214,7 @@ pub fn draw_help(s: State, mut v: tui.View<Msg>) {
         v.text("  /clear           remove the filter", .{})
         v.text("  /sort            toggle year sort", .{})
         v.text("  /playlists       playlists are rows: search or scroll to them", .{})
+        v.text("  tab              completes a command name", .{})
         v.text("  /help            this page", .{})
         v.text("  /quit            quit (asks first)", .{})
         v.text("", .{})
@@ -224,6 +247,21 @@ pub fn draw_downloads(s: State, mut v: tui.View<Msg>) {
         v.text("total: ${fmt_bytes(done_bytes)} of ${fmt_bytes(s.batch_total)}  ($overall%)", .{})
         v.text("speed: ${fmt_bytes(s.speed)}/s   ·   time left: ${fmt_eta(s.clone())}", .{})
         v.text("", .{})
+        // The queue: marked items that have not started yet, in list order. The running file is not in it.
+        let queued = queued_items(s.clone())
+        if queued.len() > 0 {
+            v.text("queue: ${queued.len()} waiting", .{ bold: true })
+            let shown = if queued.len() > QUEUE_ROWS { QUEUE_ROWS } else { queued.len() }
+            for q in 0..shown {
+                let it = s.items[queued[q]].clone()
+                let size = fmt_bytes(item_size(it.clone()))
+                v.text("  ${it.name}  $size", .{})
+            }
+            if queued.len() > shown {
+                v.text("  … and ${queued.len() - shown} more", .{ dim: true })
+            }
+            v.text("", .{})
+        }
         if k == 0 {
             v.text("nothing finished in this session yet", .{ dim: true })
         }
@@ -493,11 +531,57 @@ pub fn type_key(mut s: State, code: u32) -> tui.Action {
         if s.input.is_empty() {
             s.typing = false
         }
+    } else if code == 9 {
+        // Tab completes the command name. Arguments are not completed.
+        let typed = s.input.clone()
+        if typed.starts_with("/") && !std.text.contains(typed.clone(), " ") {
+            let found: Vec<str> = []
+            for c in slash_commands() {
+                if c.starts_with(typed.clone()) {
+                    found.push(c.clone())
+                }
+            }
+            if found.len() == 1 {
+                s.input = found[0].clone()
+            } else if found.len() > 1 {
+                s.input = common_prefix(found.clone())
+                let listing = ""
+                for c in found {
+                    listing = "$listing  $c"
+                }
+                s.notice = "commands:$listing"
+            } else {
+                s.notice = "no command starts with $typed"
+            }
+        }
     } else if code >= 32 && code < 127 {
         let c = std.text.from_scalar(code)
         s.input = "${s.input}$c"
     }
     tui.Action.Redraw
+}
+
+/// The slash commands that tab completes.
+pub fn slash_commands() -> Vec<str> {
+    let names: Vec<str> = []
+    names.push("/search".clone())
+    names.push("/clear".clone())
+    names.push("/sort".clone())
+    names.push("/playlists".clone())
+    names.push("/help".clone())
+    names.push("/quit".clone())
+    names
+}
+
+/// The longest prefix all of `items` share.
+pub fn common_prefix(items: Vec<str>) -> str {
+    let p = items[0].clone()
+    for it in items {
+        while !it.starts_with(p.clone()) {
+            p = drop_last(p.clone())
+        }
+    }
+    p
 }
 
 /// Runs one slash command: /search <text>, /clear, /sort, /playlists, /help, /quit.
