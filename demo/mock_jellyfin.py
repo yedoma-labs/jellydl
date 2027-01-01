@@ -68,13 +68,17 @@ EPISODES = [
 ]
 
 
+PLAYLISTS = [{"Id": "p1", "Name": "Cold Open Classics", "Type": "Playlist"}]
+PLAYLIST_ENTRIES = {"p1": ["m1", "m2", "e1x101"]}
+
+
 def items_for(query):
     """The items a library query asks for: by item type and by search term. Playlists stay empty here."""
     args = parse_qs(query)
     types = args.get("IncludeItemTypes", [""])[0].split(",")
     term = args.get("searchTerm", [""])[0].lower()
     if "Playlist" in types:
-        return []
+        return PLAYLISTS
     found = MOVIES + EPISODES
     found = [it for it in found if not types[0] or it["Type"] in types]
     found = [it for it in found if term in it["Name"].lower()]
@@ -107,6 +111,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"Items": [{"Id": "lib1", "Name": "Movies", "CollectionType": "movies", "Type": "CollectionFolder"}], "TotalRecordCount": 1})
         if path.startswith("/Items?"):
             items = items_for(urlsplit(path).query)
+            return self.send_json({"Items": items, "TotalRecordCount": len(items)})
+        match = re.match(r"/Playlists/(\w+)/Items", path)
+        if match:
+            wanted = PLAYLIST_ENTRIES.get(match.group(1), [])
+            items = [it for it in MOVIES + EPISODES if it["Id"] in wanted]
+            items = [dict(it, MediaSources=[{"Size": size_of(it)}]) for it in items]
             return self.send_json({"Items": items, "TotalRecordCount": len(items)})
         match = re.match(r"/Items/(\w+)/Download", path)
         if match:
