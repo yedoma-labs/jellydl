@@ -1,0 +1,53 @@
+# Builds the programs for a version tag and publishes them with SHA256SUMS. The Homebrew formula picks them up from there.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, asset: jellydl-macos-arm64 }
+          - { os: macos-15-intel, asset: jellydl-macos-x64 }
+          - { os: ubuntu-latest, asset: jellydl-linux-x64 }
+          - { os: ubuntu-24.04-arm, asset: jellydl-linux-arm64 }
+          - { os: windows-latest, asset: jellydl-windows-x64.exe }
+    runs-on: ${{ matrix.os }}
+    env:
+      ASSET: ${{ matrix.asset }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: runner.os != 'Windows'
+        run: scripts/install-blood.sh
+      - name: Check that tag and package have the same version
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -qF "version: \"$version\"" package.blood
+      - run: blood check && blood test
+      - run: blood build jellydl.main --release -o "$ASSET"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum jellydl-* > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
