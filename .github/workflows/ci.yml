@@ -1,0 +1,40 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, asset: jellydl-linux-x64 }
+          - { os: ubuntu-24.04-arm, asset: jellydl-linux-arm64 }
+          - { os: macos-latest, asset: jellydl-macos-arm64 }
+          - { os: windows-latest, asset: jellydl-windows-x64.exe }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: runner.os != 'Windows'
+        run: scripts/install-blood.sh
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'blood.zip'
+          Invoke-WebRequest -Uri 'https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-windows-x86_64.zip' -OutFile $zip
+          $sums = (Invoke-WebRequest -Uri 'https://github.com/anomalyco/blood/releases/download/v0.0.30/SHA256SUMS.txt').Content
+          $want = ($sums -split "`n" | Where-Object { $_ -match 'windows-x86_64.zip' } | Select-Object -First 1).Split(' ')[0].Trim()
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $want.ToLower()) { throw "checksum mismatch for blood zip" }
+          $dir = Join-Path $env:RUNNER_TEMP 'blood'
+          Expand-Archive -Path $zip -DestinationPath $dir
+          $exe = Get-ChildItem -Path $dir -Recurse -Filter blood.exe | Select-Object -First 1
+          Add-Content -Path $env:GITHUB_PATH -Value $exe.DirectoryName
+      - run: blood check
+      - run: blood test
+      - run: blood build jellydl.main --release -o ${{ matrix.asset }}
