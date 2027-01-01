@@ -1,5 +1,5 @@
-/// A short start-up animation in the style of the 1980s demo scene: the logo assembles out of noise,
-/// column by column, while a bar fills underneath. Shown once before the browser opens.
+/// The start-up animation in the style of the 1980s demo scene: the logo assembles out of noise,
+/// column by column, while a spinner turns under a bar. It runs for as long as the catalog loads.
 namespace jellydl.cli
 
 /// The logo in a five-row block font.
@@ -11,6 +11,23 @@ pub fn logo_rows() -> Vec<str> {
     rows.push("#   # #     #     #       #   #   # #    ")
     rows.push(" ###  ##### ##### #####   #   ####  #####")
     rows
+}
+
+/// The logo with the version and the project address next to it, for --help and --version.
+pub fn banner() -> str needs { std.sys.Env } {
+    let rows = logo_rows()
+    let info: Vec<str> = []
+    info.push("")
+    info.push("  jellydl ${jellydl.VERSION}")
+    info.push("  https://github.com/yedoma-labs/jellydl")
+    info.push("")
+    info.push("  download Jellyfin media, resumable and never twice")
+    let out = ""
+    for r in 0..rows.len() {
+        let side = if r < info.len() { info[r].clone() } else { "" }
+        out = "$out${paint("36", rows[r].clone())}$side\n"
+    }
+    out
 }
 
 /// One pseudo-random step. Keeps the state small so the arithmetic never overflows.
@@ -44,20 +61,7 @@ pub fn intro_frame(rows: Vec<str>, frame: u64, frames: u64, seed: u64) -> str ne
     for i in 0..bar_width {
         bar = if i < filled { "$bar#" } else { "$bar-" }
     }
-    out = "$out\r\n${paint("33", "  booting [$bar]")}\r\n"
+    let spin = if frame % 4 == 0 { "|" } else if frame % 4 == 1 { "/" } else if frame % 4 == 2 { "-" } else { "\\" }
+    out = "$out\r\n${paint("33", "  booting [$bar] $spin")}\r\n"
     out
-}
-
-/// Plays the animation. It takes about a second and a half, then the screen is cleared.
-pub fn intro() needs { std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
-    let rows = logo_rows()
-    let frames: u64 = 30
-    let seed: u64 = 4242
-    std.sys.Stdio.write_out("\x1b[2J")?
-    for f in 0..frames + 1 {
-        std.sys.Stdio.write_out(intro_frame(rows.clone(), f, frames, seed))?
-        seed = next_noise(seed)
-        std.time.sleep(std.time.millis(50))
-    }
-    std.sys.Stdio.write_out("\x1b[2J\x1b[H")?
 }

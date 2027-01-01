@@ -1,11 +1,28 @@
 namespace jellydl
 
-pub fn usage() -> str {
-    "jellydl - download Jellyfin media, resumable and never twice
+/// Every command the dispatch in run knows, plus the daemon and the help and version flags.
+pub fn known_command(name: str) -> bool {
+    let names = ["login", "logout", "libs", "playlists", "playlist", "search", "get", "watch", "unwatch", "sync", "mark", "unmark", "status", "daemon", "ask", "tui", "--help", "-h", "help", "--version", "-V"]
+    let found = false
+    for n in names {
+        if n == name {
+            found = true
+        }
+    }
+    found
+}
+
+/// The version of this build, printed by --version.
+pub const VERSION: str = "0.1.0"
+
+pub fn usage() -> str needs { std.sys.Env } {
+    "${jellydl.cli.banner()}
+Usage: jellydl [command] [arguments]
 
 Commands:
   jellydl                           open the browser: mark items and download them
   login <server-url> <user>         sign in (password from JELLYDL_PASSWORD or stdin)
+  logout                            end the session on the server and forget the token
   libs                              list libraries
   search <term>                     search movies, series, albums and tracks
   get <id>...                       download items or whole containers
@@ -16,6 +33,14 @@ Commands:
   sync                              download new files of queued containers
   mark <id>... / unmark <id>...     record items as downloaded, or forget that
   status                            show server, root and counts
+  daemon                            run the background daemon in the foreground
+  ask <command>                     send one line to the daemon and print its answer
+
+Options:
+  -h, --help                        show this help
+  -V, --version                     print the version
+
+Colors are off when NO_COLOR is set or TERM is dumb.
 "
 }
 
@@ -47,10 +72,42 @@ fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs 
         trace("command: tui, config dir $dir")
         // Without a sign-in the error comes at once, so the animation only plays for a real start.
         let ctx = jellydl.cli.load_ctx(dir.clone())?
-        jellydl.cli.intro()?
         trace("config loaded: server ${ctx.config.server}")
         trace("requesting libraries and items from the server")
-        let items = jellydl.cli.catalog(ctx.clone())?
+        // The catalog loads in the background while the animation plays, for as long as it takes.
+        let items = scope {
+            // None means the catalog could not be loaded; the reason is printed after the animation ends.
+            let loader = fork {
+                try {
+                    Option<Vec<jellydl.jellyfin.Item>>.Some(jellydl.cli.catalog(ctx.clone())?)
+                } catch {
+                    _ => Option<Vec<jellydl.jellyfin.Item>>.None
+                }
+            }
+            let rows = jellydl.cli.logo_rows()
+            let tick: u64 = 0
+            let seed: u64 = 4242
+            // A failed write must not leave the task unjoined: the join below always runs.
+            let _drawn = try {
+                std.sys.Stdio.write_out("\x1b[2J")?
+                while !std.tasks.Task.is_finished(loader) {
+                    std.sys.Stdio.write_out(jellydl.cli.intro_frame(rows.clone(), tick, 30, seed))?
+                    seed = jellydl.cli.next_noise(seed)
+                    tick = tick + 1
+                    std.time.sleep(std.time.millis(50))
+                }
+                std.sys.Stdio.write_out("\x1b[2J\x1b[H")?
+                true
+            } catch {
+                _ => false
+            }
+            std.tasks.Task.join_ok(move loader)
+        }
+        if items is .None {
+            report("the catalog could not be loaded. Check the server address and your network, then start again")
+            return ()
+        }
+        let items = items ?? Vec.new<jellydl.jellyfin.Item>()
         trace("catalog received: ${items.len()} items")
         let ledger = jellydl.store.load_ledger(dir.clone())?
         trace("ledger loaded")
@@ -153,7 +210,7 @@ fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs 
         jellydl.cli.say("Root: ${ctx.config.root}")?
         jellydl.cli.say("Downloaded: ${ledger.len()}  Queued for sync: ${watched.len()}")?
     } else {
-        std.sys.Stdio.write_out(usage())?
+        fail .Usage { text: "unknown command '$cmd', see jellydl --help" }
     }
 }
 
@@ -165,6 +222,19 @@ fn report(msg: str) -> u8 needs { std.sys.Stdio, std.sys.Env } {
 
 /// Turns every failure into one readable line. Technical detail stays out of it.
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    // Help and version need no config and no network, so they answer before anything else.
+    let argv = std.os.args()
+    if argv.len() > 0 && (argv[0] == "--version" || argv[0] == "-V") {
+        return try { std.sys.Stdio.write_out("${jellydl.cli.banner()}")?; 0 } catch { _ => 1 }
+    }
+    if argv.len() > 0 && (argv[0] == "--help" || argv[0] == "-h" || argv[0] == "help") {
+        return try { std.sys.Stdio.write_out(usage())?; 0 } catch { _ => 1 }
+    }
+    // An unknown command is reported before any config is read.
+    if argv.len() > 0 && !known_command(argv[0].clone()) {
+        std.sys.Stdio.eprintln("jellydl: unknown command '${argv[0]}', see jellydl --help")
+        return 2
+    }
     provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys } {
         try {
             let args = std.os.args()
