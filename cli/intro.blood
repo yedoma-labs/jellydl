@@ -1,0 +1,63 @@
+/// A short start-up animation in the style of the 1980s demo scene: the logo assembles out of noise,
+/// column by column, while a bar fills underneath. Shown once before the browser opens.
+namespace jellydl.cli
+
+/// The logo in a five-row block font.
+pub fn logo_rows() -> Vec<str> {
+    let rows: Vec<str> = []
+    rows.push("    # ##### #     #     #   # ####  #    ")
+    rows.push("    # #     #     #      # #  #   # #    ")
+    rows.push("    # ####  #     #       #   #   # #    ")
+    rows.push("#   # #     #     #       #   #   # #    ")
+    rows.push(" ###  ##### ##### #####   #   ####  #####")
+    rows
+}
+
+/// One pseudo-random step. Keeps the state small so the arithmetic never overflows.
+pub fn next_noise(state: u64) -> u64 {
+    (state * 75 + 74) % 65537
+}
+
+/// Draws one frame: columns left of the sweep show the logo, the rest show noise.
+pub fn intro_frame(rows: Vec<str>, frame: u64, frames: u64, seed: u64) -> str needs { std.sys.Env } {
+    let out = "\x1b[H"
+    let sweep = frame * 110 / frames
+    let noise = seed
+    for r in 0..rows.len() {
+        let line = ""
+        let width = rows[r].len()
+        for c in 0..width {
+            noise = next_noise(noise)
+            let ch = rows[r][c..c + 1]
+            if c * 100 / width < sweep {
+                line = "$line$ch"
+            } else {
+                let glyph = if noise % 3 == 0 { "#" } else if noise % 3 == 1 { "+" } else { "." }
+                line = "$line$glyph"
+            }
+        }
+        out = "$out${paint("36", line)}\r\n"
+    }
+    let bar_width: u64 = 40
+    let filled = if frame * bar_width / frames > bar_width { bar_width } else { frame * bar_width / frames }
+    let bar = ""
+    for i in 0..bar_width {
+        bar = if i < filled { "$bar#" } else { "$bar-" }
+    }
+    out = "$out\r\n${paint("33", "  booting [$bar]")}\r\n"
+    out
+}
+
+/// Plays the animation. It takes about a second and a half, then the screen is cleared.
+pub fn intro() needs { std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let rows = logo_rows()
+    let frames: u64 = 30
+    let seed: u64 = 4242
+    std.sys.Stdio.write_out("\x1b[2J")?
+    for f in 0..frames + 1 {
+        std.sys.Stdio.write_out(intro_frame(rows.clone(), f, frames, seed))?
+        seed = next_noise(seed)
+        std.time.sleep(std.time.millis(50))
+    }
+    std.sys.Stdio.write_out("\x1b[2J\x1b[H")?
+}
