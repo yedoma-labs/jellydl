@@ -222,13 +222,25 @@ fn report(msg: str) -> u8 needs { std.sys.Stdio, std.sys.Env } {
 
 /// A message that needs the user to act, such as signing in: the banner with the version and the
 /// project address is shown above it, so the screen says which program this is.
-fn report_action(msg: str) -> u8 needs { std.sys.Stdio, std.sys.Env } {
+fn report_action(msg: str) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    // With colors on, the logo assembles first (about half a second); without them nothing is animated.
+    if jellydl.cli.colors_on() {
+        let rows = jellydl.cli.logo_rows()
+        let seed: u64 = 4242
+        for f in 0..10 {
+            let _drawn = try { std.sys.Stdio.write_out(jellydl.cli.logo_frame(rows.clone(), f, 9, seed))? } catch { _ => () }
+            seed = jellydl.cli.next_noise(seed)
+            std.time.sleep(std.time.millis(50))
+        }
+        // The static banner below replaces the animated logo: back up over its five rows.
+        let _up = try { std.sys.Stdio.write_out("\x1b[5A")? } catch { _ => () }
+    }
     std.sys.Stdio.eprintln(jellydl.cli.banner())
     report(msg)
 }
 
 /// Turns every failure into one readable line. Technical detail stays out of it.
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } {
     // Help and version need no config and no network, so they answer before anything else.
     let argv = std.os.args()
     if argv.len() > 0 && (argv[0] == "--version" || argv[0] == "-V") {

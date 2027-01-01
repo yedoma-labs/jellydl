@@ -12,14 +12,22 @@ pub fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
 }
 
 /// Wraps text in an ANSI color code. Returns the text unchanged when NO_COLOR is set or TERM is dumb.
-pub fn paint(code: str, text: str) -> str needs { std.sys.Env } {
+/// Whether colors and the animations that go with them are on: not when NO_COLOR is set or TERM is dumb.
+pub fn colors_on() -> bool needs { std.sys.Env } {
     if std.sys.Env.var("NO_COLOR") is .Some(_) {
-        return text.clone()
+        return false
     }
     if std.sys.Env.var("TERM") is .Some(term) {
         if term == "dumb" {
-            return text.clone()
+            return false
         }
+    }
+    true
+}
+
+pub fn paint(code: str, text: str) -> str needs { std.sys.Env } {
+    if !colors_on() {
+        return text.clone()
     }
     "\u{1b}[${code}m$text\u{1b}[0m"
 }

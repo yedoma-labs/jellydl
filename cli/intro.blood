@@ -13,19 +13,51 @@ pub fn logo_rows() -> Vec<str> {
     rows
 }
 
-/// The logo with the version and the project address next to it, for --help and --version.
+/// Colour of a logo row: a gradient from bright cyan at the top to deep blue at the bottom (256-colour codes).
+pub fn row_color(r: u64) -> str {
+    if r == 0 { "38;5;51" } else if r == 1 { "38;5;45" } else if r == 2 { "38;5;39" } else if r == 3 { "38;5;33" } else { "38;5;27" }
+}
+
+/// The logo with the version and the project address next to it, for --help, --version and messages.
 pub fn banner() -> str needs { std.sys.Env } {
     let rows = logo_rows()
     let info: Vec<str> = []
     info.push("")
-    info.push("  jellydl ${jellydl.VERSION}")
-    info.push("  https://github.com/yedoma-labs/jellydl")
+    info.push("  ${paint("1;38;5;220", "jellydl ${jellydl.VERSION}")}")
+    info.push("  ${paint("4;38;5;117", "https://github.com/yedoma-labs/jellydl")}")
     info.push("")
-    info.push("  download Jellyfin media, resumable and never twice")
+    info.push("  ${paint("2;37", "download Jellyfin media, resumable and never twice")}")
     let out = ""
     for r in 0..rows.len() {
         let side = if r < info.len() { info[r].clone() } else { "" }
-        out = "$out${paint("36", rows[r].clone())}$side\n"
+        out = "$out${paint(row_color(r), rows[r].clone())}$side\n"
+    }
+    out
+}
+
+/// One frame of the assembling logo for a message: the logo columns settle from left to right out of
+/// coloured noise. Each frame after the first moves the cursor back up over the five logo rows.
+pub fn logo_frame(rows: Vec<str>, frame: u64, frames: u64, seed: u64) -> str needs { std.sys.Env } {
+    let out = if frame == 0 { "" } else { "\x1b[5A" }
+    let sweep = frame * 110 / frames
+    let noise = seed
+    for r in 0..rows.len() {
+        let width = rows[r].len()
+        // The settled columns are the ones left of the sweep; one colour run for them, one for the noise.
+        let settled: u64 = 0
+        for c in 0..width {
+            if c * 100 / width < sweep {
+                settled = c + 1
+            }
+        }
+        let fixed = if settled > 0 { paint(row_color(r), rows[r][0..settled].clone()) } else { "" }
+        let glyphs = ""
+        for _ in settled..width {
+            noise = next_noise(noise)
+            glyphs = if noise % 3 == 0 { "$glyphs#" } else if noise % 3 == 1 { "$glyphs+" } else { "$glyphs." }
+        }
+        let rest = if glyphs.len() > 0 { paint("38;5;240", glyphs) } else { "" }
+        out = "$out$fixed$rest\n"
     }
     out
 }
