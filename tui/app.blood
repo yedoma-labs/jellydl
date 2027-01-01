@@ -68,6 +68,8 @@ pub struct State {
     pub watched: Vec<bool>,
     /// Index of the item shown on the details page (page 4).
     pub detail: u64,
+    /// The highlighted command suggestion while a command name is typed.
+    pub suggest: u64,
 }
 
 /// Bytes of all marked items that are not downloaded yet.
@@ -129,12 +131,13 @@ pub fn State.new(move items: Vec<jellydl.jellyfin.Item>, move done: Vec<bool>) -
         marked.push(false)
         watched.push(false)
     }
-    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0, query: "", input: "", typing: false, notice: "", page: 0, log: [], confirm: false, speed: 0, prev_at: 0, prev_got: 0, prev_index: 0, batch_total: 0, batch_done: 0, ask_start: false, retry: [], server: "", root: "", editing: false, sort: 0, watched: watched, detail: 0 }
+    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0, query: "", input: "", typing: false, notice: "", page: 0, log: [], confirm: false, speed: 0, prev_at: 0, prev_got: 0, prev_index: 0, batch_total: 0, batch_done: 0, ask_start: false, retry: [], server: "", root: "", editing: false, sort: 0, watched: watched, detail: 0, suggest: 0 }
 }
 
 /// ASCII lowercase. Other bytes are kept as they are.
 pub fn lower_ascii(s: str) -> str {
-    let out = ""
+    // An owned buffer: a literal must not be written to.
+    let out = "".clone()
     for i in 0..s.len() {
         let b = s.byte(i)
         if b >= 65 && b <= 90 {
@@ -155,21 +158,27 @@ pub fn State.visible(s: State) -> Vec<u64> {
             out.push(i)
         }
     }
-    if s.sort == 1 {
-        // Insertion sort by year, newest first. Items without a year count as 0.
+    if s.sort != 3 {
+        // One text key per item, computed once. Insertion sort over the keys; equal keys keep their order.
+        let keys: Vec<str> = []
+        for k in 0..out.len() {
+            keys.push(sort_key(s.sort, s.items[out[k]].clone()))
+        }
+        let descending = s.sort != 1
         for a in 1..out.len() {
             let j = a
             loop {
                 if j == 0 {
                     break ()
                 }
-                let prev = out[j - 1]
-                let cur = out[j]
-                let cur_year = s.items[cur].year.clone() ?? 0
-                let prev_year = s.items[prev].year.clone() ?? 0
-                if cur_year > prev_year {
-                    out[j - 1] = cur
-                    out[j] = prev
+                let before = if descending { keys[j] > keys[j - 1] } else { keys[j] < keys[j - 1] }
+                if before {
+                    let tmp_item = out[j]
+                    out[j] = out[j - 1]
+                    out[j - 1] = tmp_item
+                    let tmp_key = keys[j].clone()
+                    keys[j] = keys[j - 1].clone()
+                    keys[j - 1] = tmp_key
                     j = j - 1
                 } else {
                     break ()
@@ -179,6 +188,38 @@ pub fn State.visible(s: State) -> Vec<u64> {
     }
     out
 }
+
+/// The text a mode sorts by, for one item: the date added, the lowercase name, or the
+/// zero-padded year. Comparing these texts in the mode's direction gives the order.
+pub fn sort_key(mode: u64, it: jellydl.jellyfin.Item) -> str {
+    if mode == 0 {
+        it.added.clone() ?? ""
+    } else if mode == 1 {
+        lower_ascii(it.name.clone())
+    } else {
+        let digits = "${it.year.clone() ?? 0}"
+        let padded = digits.clone()
+        for _ in digits.len()..6 {
+            padded = "0$padded"
+        }
+        padded
+    }
+}
+
+/// Sort modes: 0 recently added (newest first, the default), 1 name, 2 year (newest first),
+/// 3 the server's order.
+pub fn sort_name(mode: u64) -> str {
+    if mode == 0 {
+        "recently added first"
+    } else if mode == 1 {
+        "by name"
+    } else if mode == 2 {
+        "by year, newest first"
+    } else {
+        "server order"
+    }
+}
+
 
 /// Moves the cursor by `delta`, staying inside the visible list.
 pub fn State.move_cursor(mut s: State, delta: i64) {

@@ -1,7 +1,7 @@
 namespace jellydl.tui
 
 fn movie(id: str, name: str) -> jellydl.jellyfin.Item {
-    jellydl.jellyfin.Item { id: id.clone(), name: name.clone(), kind: "Movie", year: Option.Some(2020), series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.Some("mkv"), collection_type: Option.None, media: Option.None }
+    jellydl.jellyfin.Item { id: id.clone(), name: name.clone(), kind: "Movie", year: Option.Some(2020), series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.Some("mkv"), collection_type: Option.None, media: Option.None, added: Option.None }
 }
 
 test "cursor stays inside the list" {
@@ -52,8 +52,22 @@ test "sorting by year puts the newest first" {
     newer.year = Option.Some(2024)
     let s = State.new([older, newer], [false, false])
     assert State.visible(s.clone()) == [0, 1]
+    s.sort = 2
+    assert State.visible(s.clone()) == [1, 0]
+}
+
+test "the default sort lists the most recently added first" {
+    let older = movie("a", "Zulu")
+    older.added = Option.Some("2024-01-02T10:00:00.0000000Z")
+    let newer = movie("b", "Alpha")
+    newer.added = Option.Some("2026-03-04T08:00:00.0000000Z")
+    let s = State.new([older, newer], [false, false])
+    assert s.sort == 0
+    assert State.visible(s.clone()) == [1, 0]
     s.sort = 1
     assert State.visible(s.clone()) == [1, 0]
+    s.sort = 3
+    assert State.visible(s.clone()) == [0, 1]
 }
 
 test "drop_last removes one byte" {

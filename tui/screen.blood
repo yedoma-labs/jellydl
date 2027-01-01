@@ -200,7 +200,7 @@ pub fn draw_help(s: State, mut v: tui.View<Msg>) {
         v.text("↑ ↓ PgUp PgDn Home End   move the cursor", .{})
         v.text("space          mark or unmark the item", .{})
         v.text("a              mark all visible items, or clear them", .{})
-        v.text("o              sort by year, newest first (again: list order)", .{})
+        v.text("o              sort: recently added, name, year, server order (cycles)", .{})
         v.text("enter          details of the item (esc goes back)", .{})
         v.text("g              download the marked items (asks first)", .{})
         v.text("tab            downloads page: x cancel file, r retry failed", .{})
@@ -212,7 +212,7 @@ pub fn draw_help(s: State, mut v: tui.View<Msg>) {
         v.text("  enter runs it, esc cancels, backspace deletes", .{ dim: true })
         v.text("  /search <text>   filter by name (/search alone clears)", .{})
         v.text("  /clear           remove the filter", .{})
-        v.text("  /sort            toggle year sort", .{})
+        v.text("  /sort            cycle the sort order (recently added is the start)", .{})
         v.text("  /playlists       playlists are rows: search or scroll to them", .{})
         v.text("  tab              completes a command name", .{})
         v.text("  /help            this page", .{})
@@ -308,6 +308,16 @@ pub fn draw_browse(s: State, mut v: tui.View<Msg>) {
         }
         if s.typing {
             v.text("> ${s.input}_", .{ bold: true })
+            // Suggestions for the command name: ↑↓ choose, enter takes it, enter again runs it.
+            let options = suggestions(s.input.clone())
+            let chosen = if s.suggest < options.len() { s.suggest } else { 0 }
+            for k in 0..options.len() {
+                if k == chosen {
+                    v.text("  ▸ ${options[k]}  ${command_help(options[k].clone())}", .{ bold: true, foreground: ink(CYAN) })
+                } else {
+                    v.text("    ${options[k]}  ${command_help(options[k].clone())}", .{ dim: true })
+                }
+            }
         } else {
             v.text("↑↓ move · space mark · a mark all · enter details · g download · / command · tab downloads · ? help · q quit", .{ dim: true })
         }
@@ -469,9 +479,9 @@ pub fn on_key(mut s: State, ev: terminal.Event, cmds: std.sync.Sink<Command>) ->
                 }
             }
         } else if code == 'o' {
-            s.sort = 1 - s.sort
+            s.sort = (s.sort + 1) % 4
             s.cursor = 0
-            s.notice = if s.sort == 1 { "sorted by year, newest first" } else { "list order" }
+            s.notice = "sorted ${sort_name(s.sort)}"
         } else if code == terminal.KEY_ENTER {
             let vis = State.visible(s.clone())
             if vis.len() > 0 {
@@ -522,43 +532,76 @@ pub fn type_key(mut s: State, code: u32) -> tui.Action {
         s.typing = false
         s.input = ""
     } else if code == terminal.KEY_ENTER {
+        // With suggestions showing, Enter takes the highlighted one; a second Enter runs it.
+        let options = suggestions(s.input.clone())
+        if options.len() > 0 {
+            let pick = options[if s.suggest < options.len() { s.suggest } else { 0 }].clone()
+            if pick != s.input {
+                s.input = complete_text(pick)
+                s.suggest = 0
+                return tui.Action.Redraw
+            }
+        }
         let line = s.input.clone()
         s.typing = false
         s.input = ""
+        s.suggest = 0
         return run_command(mut s, line)
+    } else if code == terminal.KEY_UP || code == terminal.KEY_DOWN {
+        let options = suggestions(s.input.clone())
+        if options.len() > 0 {
+            if code == terminal.KEY_UP {
+                s.suggest = if s.suggest == 0 { options.len() - 1 } else { s.suggest - 1 }
+            } else {
+                s.suggest = if s.suggest + 1 >= options.len() { 0 } else { s.suggest + 1 }
+            }
+        }
     } else if code == terminal.KEY_BACKSPACE {
         s.input = drop_last(s.input.clone())
+        s.suggest = 0
         if s.input.is_empty() {
             s.typing = false
         }
     } else if code == 9 {
-        // Tab completes the command name. Arguments are not completed.
-        let typed = s.input.clone()
-        if typed.starts_with("/") && !std.text.contains(typed.clone(), " ") {
-            let found: Vec<str> = []
-            for c in slash_commands() {
-                if c.starts_with(typed.clone()) {
-                    found.push(c.clone())
-                }
-            }
-            if found.len() == 1 {
-                s.input = found[0].clone()
-            } else if found.len() > 1 {
-                s.input = common_prefix(found.clone())
-                let listing = ""
-                for c in found {
-                    listing = "$listing  $c"
-                }
-                s.notice = "commands:$listing"
-            } else {
-                s.notice = "no command starts with $typed"
-            }
+        // Tab completes the command name to the common prefix. Arguments are not completed.
+        let options = suggestions(s.input.clone())
+        if options.len() == 1 {
+            s.input = complete_text(options[0].clone())
+        } else if options.len() > 1 {
+            s.input = common_prefix(options.clone())
+        } else if s.input.starts_with("/") && !std.text.contains(s.input.clone(), " ") {
+            s.notice = "no command starts with ${s.input}"
         }
+        s.suggest = 0
     } else if code >= 32 && code < 127 {
         let c = std.text.from_scalar(code)
         s.input = "${s.input}$c"
+        s.suggest = 0
     }
     tui.Action.Redraw
+}
+
+/// A completed command name; commands that take an argument get a space, so typing goes straight on.
+pub fn complete_text(name: str) -> str {
+    if name == "/search" {
+        "/search ".clone()
+    } else {
+        name.clone()
+    }
+}
+
+/// Commands that start with what is typed, while the input is a command name (no argument yet).
+pub fn suggestions(input: str) -> Vec<str> {
+    let found: Vec<str> = []
+    if !input.starts_with("/") || std.text.contains(input.clone(), " ") {
+        return found
+    }
+    for c in slash_commands() {
+        if c.starts_with(input.clone()) {
+            found.push(c.clone())
+        }
+    }
+    found
 }
 
 /// The slash commands that tab completes.
@@ -571,6 +614,23 @@ pub fn slash_commands() -> Vec<str> {
     names.push("/help".clone())
     names.push("/quit".clone())
     names
+}
+
+/// One line of help per slash command, shown next to its suggestion.
+pub fn command_help(name: str) -> str {
+    if name == "/search" {
+        "<text> filter by name, /search alone clears"
+    } else if name == "/clear" {
+        "remove the filter"
+    } else if name == "/sort" {
+        "cycle the sort order: recently added, name, year, server"
+    } else if name == "/playlists" {
+        "playlists are rows: search or scroll to them"
+    } else if name == "/help" {
+        "show the keys and commands"
+    } else {
+        "quit (asks first)"
+    }
 }
 
 /// The longest prefix all of `items` share.
@@ -602,9 +662,9 @@ pub fn run_command(mut s: State, line: str) -> tui.Action {
         let q = ""
         for k in 1..parts.len() {
             if k > 1 {
-                q.push(" ")
+                q = "$q "
             }
-            q.push(parts[k].clone())
+            q = "$q${parts[k]}"
         }
         s.query = q
         s.cursor = 0
@@ -615,9 +675,9 @@ pub fn run_command(mut s: State, line: str) -> tui.Action {
         return tui.Action.Redraw
     }
     if cmd == "/sort" {
-        s.sort = 1 - s.sort
+        s.sort = (s.sort + 1) % 4
         s.cursor = 0
-        s.notice = if s.sort == 1 { "sorted by year, newest first" } else { "list order" }
+        s.notice = "sorted ${sort_name(s.sort)}"
         return tui.Action.Redraw
     }
     if cmd == "/help" {

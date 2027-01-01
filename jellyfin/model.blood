@@ -27,6 +27,9 @@ pub struct Item {
     pub collection_type: Option<str>,
     @std.Json(rename: "MediaSources", omit_empty: true)
     pub media: Option<Vec<MediaSize>>,
+    /// When the server added the item (ISO 8601, so plain text comparison sorts by date).
+    @std.Json(rename: "DateCreated", omit_empty: true)
+    pub added: Option<str>,
 }
 
 /// The file size of one media source (requested with `Fields=MediaSources`).

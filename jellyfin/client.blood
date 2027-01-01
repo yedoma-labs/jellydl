@@ -47,7 +47,7 @@ pub fn children(s: Session, device_id: str, parent: str, types: str, search: str
     let start: u64 = 0
     let total: u64 = 0
     loop {
-        let path = "/Items?userId=${s.user_id}$scope&Recursive=true&IncludeItemTypes=$types&SortBy=SortName&Fields=MediaSources&StartIndex=$start&Limit=500$term"
+        let path = "/Items?userId=${s.user_id}$scope&Recursive=true&IncludeItemTypes=$types&SortBy=SortName&Fields=MediaSources,DateCreated&StartIndex=$start&Limit=500$term"
         let page = get_json<ItemPage>(s, path, device_id)?
         total = page.total
         let got: u64 = page.items.len()
@@ -74,7 +74,7 @@ pub fn playlists(s: Session, device_id: str) -> ItemPage needs { http.Client } f
 
 /// The entries of one playlist, in playlist order.
 pub fn playlist_items(s: Session, device_id: str, playlist_id: str) -> ItemPage needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
-    get_json<ItemPage>(s, "/Playlists/${query_escape(playlist_id)}/Items?userId=${s.user_id}&Fields=MediaSources", device_id)?
+    get_json<ItemPage>(s, "/Playlists/${query_escape(playlist_id)}/Items?userId=${s.user_id}&Fields=MediaSources,DateCreated", device_id)?
 }
 
 /// Download URL of the original file for one item. The token is sent in the

@@ -1,7 +1,7 @@
 namespace jellydl.tui
 
 fn item(id: str, name: str) -> jellydl.jellyfin.Item {
-    jellydl.jellyfin.Item { id: id.clone(), name: name.clone(), kind: "Movie", year: Option.Some(2020), series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.Some("mkv"), collection_type: Option.None, media: Option.None }
+    jellydl.jellyfin.Item { id: id.clone(), name: name.clone(), kind: "Movie", year: Option.Some(2020), series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.Some("mkv"), collection_type: Option.None, media: Option.None, added: Option.None }
 }
 
 test "the screen lists the items and counts marks" {
@@ -37,4 +37,11 @@ test "tab completion shares the longest common prefix" {
     assert common_prefix(["/search", "/sort"]) == "/s"
     assert common_prefix(["/playlists"]) == "/playlists"
     assert slash_commands().len() == 6
+}
+
+test "suggestions follow the typed command name" {
+    assert suggestions("/s") == ["/search", "/sort"]
+    assert suggestions("/").len() == 6
+    assert suggestions("/search text").len() == 0
+    assert suggestions("hello").len() == 0
 }
