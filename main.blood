@@ -61,6 +61,11 @@ fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs 
         trace("terminal browser closed")
         return ()
     }
+    if cmd == "logout" {
+        trace("command: logout")
+        jellydl.cli.logout(dir.clone())?
+        return ()
+    }
     if cmd == "login" {
         if rest.len() < 2 {
             fail .Usage { text: "login <server-url> <user>" }
