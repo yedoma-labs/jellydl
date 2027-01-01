@@ -24,6 +24,10 @@ fn worker(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds
                 marks[index] = !marks[index]
             }
         } else if cmd is .Start {
+            // Commands other than Toggle that were parked during the batch; they go back to the loop.
+            let later: Vec<jellydl.tui.Command> = []
+            // One pass per round: marks made during a pass join the batch without another Start.
+            loop {
             for i in 0..items.len() {
                 if marks[i] && !done[i] {
                     marks[i] = false
@@ -58,6 +62,34 @@ fn worker(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds
                         let _w = waker.wake()
                     }
                 }
+            }
+            // Toggles parked during the pass apply now: a mark on an open item joins the batch,
+            // an unmark takes it back out. Other commands are handed back to the loop afterwards.
+            loop {
+                if held.try_recv() is .Ok(p) {
+                    if p is .Toggle { index } {
+                        if !done[index] {
+                            marks[index] = !marks[index]
+                        }
+                    } else {
+                        later.push(p)
+                    }
+                } else {
+                    break ()
+                }
+            }
+            let pending = false
+            for i in 0..items.len() {
+                if marks[i] && !done[i] {
+                    pending = true
+                }
+            }
+            if !pending {
+                break ()
+            }
+            }
+            for p in later {
+                let _r = held_in.try_send(p)
             }
             let _ = out.send(move jellydl.tui.Msg.Idle)
             let _w = waker.wake()
