@@ -1,0 +1,147 @@
+/// A Model Context Protocol server over stdio: `jellydl mcp` reads one JSON-RPC message per line and
+/// answers on stdout. It holds no state of its own; its tools ask the running daemon, so a client
+/// controls the same session that the TUI and the daemon share.
+namespace jellydl.mcp
+
+/// Protocol version this server speaks.
+pub const PROTOCOL: str = "2025-06-18"
+
+/// The tools this server offers. Neither stops anything: a client cannot shut the daemon down.
+const TOOLS: str = "[{\"name\":\"jellydl_status\",\"description\":\"Shows whether the jellydl daemon runs, with its version and process id.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"jellydl_ping\",\"description\":\"Checks that the jellydl daemon answers on its socket.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]"
+
+/// The part of `s` from byte `from` up to byte `to`.
+fn sub(s: str, from: u64, to: u64) -> str {
+    let b = std.text.Builder.with_capacity(to - from)
+    b.push_str_range(s.clone(), from, to - from)
+    b.finish()
+}
+
+/// The raw JSON value after `"key":` in a message: a string keeps its quotes, a number or literal is
+/// returned as written. Empty when the key is missing.
+pub fn raw_field(line: str, key: str) -> str {
+    let needle = "\"${key}\":"
+    if !line.contains(needle.clone()) {
+        return ""
+    }
+    let at = try { std.text.find(line.clone(), needle.clone())? } catch { _ => 0 }
+    let n = line.len()
+    let i = at + needle.len()
+    while i < n && line.byte(i) == 32 {
+        i = i + 1
+    }
+    if i >= n {
+        return ""
+    }
+    let end = i
+    if line.byte(i) == 34 {
+        end = i + 1
+        while end < n && line.byte(end) != 34 {
+            if line.byte(end) == 92 {
+                end = end + 1
+            }
+            end = end + 1
+        }
+        end = end + 1
+    } else {
+        while end < n && line.byte(end) != 44 && line.byte(end) != 125 {
+            end = end + 1
+        }
+    }
+    sub(line, i, if end > n { n } else { end })
+}
+
+/// A raw JSON string without its quotes; other values are returned unchanged.
+pub fn unquote(raw: str) -> str {
+    if raw.len() >= 2 && raw.byte(0) == 34 {
+        sub(raw.clone(), 1, raw.len() - 1)
+    } else {
+        raw
+    }
+}
+
+/// A JSON string literal for `s`: quotes and backslashes are escaped.
+pub fn quote(s: str) -> str {
+    let b = std.text.Builder.with_capacity(s.len() + 2)
+    b.push_str("\"")
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == 34 || c == 92 {
+            b.push_str("\\")
+        }
+        b.push_str(sub(s.clone(), i, i + 1))
+    }
+    b.push_str("\"")
+    b.finish()
+}
+
+fn result(id: str, body: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$body}"
+}
+
+fn failure(id: str, code: i64, message: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${quote(message)}}}"
+}
+
+/// The result of a tool call: one text block, marked as an error when the call failed.
+fn tool_text(text: str, is_error: bool) -> str {
+    "{\"content\":[{\"type\":\"text\",\"text\":${quote(text)}}],\"isError\":$is_error}"
+}
+
+/// Answers a message that does not need the daemon. Returns "" for a notification (no id) and for
+/// `tools/call`, which `handle` answers.
+pub fn respond(line: str) -> str {
+    let id = raw_field(line.clone(), "id")
+    let method = unquote(raw_field(line.clone(), "method"))
+    if id == "" {
+        return ""
+    }
+    if method == "initialize" {
+        result(id, "{\"protocolVersion\":\"$PROTOCOL\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"jellydl\",\"version\":\"${jellydl.VERSION}\"}}")
+    } else if method == "ping" {
+        result(id, "{}")
+    } else if method == "tools/list" {
+        result(id, "{\"tools\":$TOOLS}")
+    } else if method == "tools/call" {
+        ""
+    } else if method == "" {
+        failure(id, -32600, "invalid request")
+    } else {
+        failure(id, -32601, "method not found: $method")
+    }
+}
+
+/// Answers one message. A tool call asks the daemon at `socket`; without a daemon the tool reports
+/// an error instead of failing the server.
+pub fn handle(line: str, socket: str) -> str needs { std.sys.Net, std.os.Libc } {
+    let method = unquote(raw_field(line.clone(), "method"))
+    if method != "tools/call" {
+        return respond(line)
+    }
+    let id = raw_field(line.clone(), "id")
+    let name = unquote(raw_field(line.clone(), "name"))
+    let command = if name == "jellydl_status" { "status" } else if name == "jellydl_ping" { "ping" } else { "" }
+    if command == "" {
+        return failure(id, -32602, "unknown tool: $name")
+    }
+    let reply = try { jellydl.daemon.ask(socket.clone(), command)? } catch { _ => "" }
+    if reply == "" {
+        result(id, tool_text("no daemon answers on its socket. Start one with: jellydl daemon", true))
+    } else {
+        result(id, tool_text(reply, false))
+    }
+}
+
+/// Reads messages from stdin until it closes and writes each answer as one line.
+pub fn serve(socket: str) needs { std.sys.Stdio, std.sys.Net, std.os.Libc } fails { std.sys.IoError, std.io.TooLong, std.Malformed } {
+    let reader = std.io.StdinLineReader.new(std.io.Options.default())
+    loop {
+        if reader.next_line()? is .Some(line) {
+            let answer = handle(line, socket.clone())
+            if answer != "" {
+                std.sys.Stdio.write_out("$answer\n")?
+            }
+        } else {
+            break ()
+        }
+    }
+}

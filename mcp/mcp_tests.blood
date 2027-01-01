@@ -1,0 +1,41 @@
+namespace jellydl.mcp
+
+test "raw_field reads strings with their quotes, numbers and missing keys" {
+    let line = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\"}"
+    assert raw_field(line.clone(), "id") == "7"
+    assert raw_field(line.clone(), "method") == "\"tools/list\""
+    assert raw_field(line.clone(), "params") == ""
+}
+
+test "unquote strips the quotes of a string and leaves other values alone" {
+    assert unquote("\"ping\"") == "ping"
+    assert unquote("12") == "12"
+}
+
+test "quote escapes quotes and backslashes" {
+    assert quote("a\"b\\c") == "\"a\\\"b\\\\c\""
+}
+
+test "a notification gets no answer" {
+    assert respond("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}") == ""
+}
+
+test "initialize announces the tools capability and the server version" {
+    let answer = respond("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}")
+    assert answer.contains("\"id\":1")
+    assert answer.contains("\"tools\":{}")
+    assert answer.contains("\"name\":\"jellydl\"")
+}
+
+test "tools/list offers status and ping, and no command that stops the daemon" {
+    let answer = respond("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
+    assert answer.contains("jellydl_status")
+    assert answer.contains("jellydl_ping")
+    assert !answer.contains("shutdown")
+}
+
+test "an unknown method is an error with the request id" {
+    let answer = respond("{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"method\":\"nope\"}")
+    assert answer.contains("\"id\":\"x\"")
+    assert answer.contains("-32601")
+}
