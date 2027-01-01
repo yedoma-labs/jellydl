@@ -27,8 +27,11 @@ jobs:
         run: |
           $zip = Join-Path $env:RUNNER_TEMP 'blood.zip'
           Invoke-WebRequest -Uri 'https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-windows-x86_64.zip' -OutFile $zip
-          $sums = (Invoke-WebRequest -Uri 'https://github.com/anomalyco/blood/releases/download/v0.0.30/SHA256SUMS.txt').Content
-          $want = ($sums -split "`n" | Where-Object { $_ -match 'windows-x86_64.zip' } | Select-Object -First 1).Split(' ')[0].Trim()
+          $sumsFile = Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt'
+          Invoke-WebRequest -Uri 'https://github.com/anomalyco/blood/releases/download/v0.0.30/SHA256SUMS.txt' -OutFile $sumsFile
+          $line = Get-Content -Path $sumsFile | Where-Object { $_ -match 'windows-x86_64\.zip$' } | Select-Object -First 1
+          if (-not $line) { throw "no checksum line for the blood zip" }
+          $want = $line.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)[0]
           $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           if ($got -ne $want.ToLower()) { throw "checksum mismatch for blood zip" }
           $dir = Join-Path $env:RUNNER_TEMP 'blood'
