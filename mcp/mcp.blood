@@ -1,13 +1,14 @@
 /// A Model Context Protocol server over stdio: `jellydl mcp` reads one JSON-RPC message per line and
-/// answers on stdout. It holds no state of its own; its tools ask the running daemon, so a client
-/// controls the same session that the TUI and the daemon share.
+/// answers on stdout. It holds no state of its own; its tools ask the running daemon or read the
+/// local config, ledger and watch list, or ask the Jellyfin server through the stored session.
+/// All tools are read-only: a client cannot download, mark, log in or shut anything down.
 namespace jellydl.mcp
 
 /// Protocol version this server speaks.
 pub const PROTOCOL: str = "2025-06-18"
 
-/// The tools this server offers. Neither stops anything: a client cannot shut the daemon down.
-const TOOLS: str = "[{\"name\":\"jellydl_status\",\"description\":\"Shows whether the jellydl daemon runs, with its version and process id.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"jellydl_ping\",\"description\":\"Checks that the jellydl daemon answers on its socket.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]"
+/// The tools this server offers. None of them writes anything or stops the daemon.
+const TOOLS: str = "[{\"name\":\"jellydl_status\",\"description\":\"Shows whether the jellydl daemon runs, with its version and process id.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"jellydl_ping\",\"description\":\"Checks that the jellydl daemon answers on its socket.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"jellydl_config\",\"description\":\"Shows the configured server, root folder and whether a session is stored. Never shows the token.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"jellydl_downloaded\",\"description\":\"Shows how many items are recorded as downloaded.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"jellydl_watched\",\"description\":\"Lists the container ids queued for sync.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"jellydl_libraries\",\"description\":\"Lists the libraries of the logged-in user.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"jellydl_playlists\",\"description\":\"Lists the playlists of the logged-in user.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"jellydl_search\",\"description\":\"Searches movies, series, episodes, audio and albums by term.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"term\":{\"type\":\"string\"}},\"required\":[\"term\"]}},{\"name\":\"jellydl_item\",\"description\":\"Shows one item by its Jellyfin id.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}},{\"name\":\"jellydl_playlist\",\"description\":\"Lists the entries of one playlist by its Jellyfin id, in playlist order.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}}]"
 
 /// The part of `s` from byte `from` up to byte `to`.
 fn sub(s: str, from: u64, to: u64) -> str {
@@ -59,6 +60,17 @@ pub fn unquote(raw: str) -> str {
     }
 }
 
+/// A string argument by key, or "" when it is missing or not a JSON string. Tool arguments live in
+/// `params.arguments`, but the key appears nowhere else in a request, so searching the line is safe.
+pub fn string_arg(line: str, key: str) -> str {
+    let raw = raw_field(line.clone(), key)
+    if raw.len() >= 2 && raw.byte(0) == 34 {
+        unquote(raw)
+    } else {
+        ""
+    }
+}
+
 /// A JSON string literal for `s`: quotes and backslashes are escaped.
 pub fn quote(s: str) -> str {
     let b = std.text.Builder.with_capacity(s.len() + 2)
@@ -87,6 +99,111 @@ fn tool_text(text: str, is_error: bool) -> str {
     "{\"content\":[{\"type\":\"text\",\"text\":${quote(text)}}],\"isError\":$is_error}"
 }
 
+/// One catalog line: mark, kind, name, year when known, and id.
+fn item_line(item: jellydl.jellyfin.Item, downloaded: bool) -> str {
+    let mark = if downloaded { "✓" } else { " " }
+    let year = item.year ?? 0
+    if year == 0 {
+        "$mark ${item.kind}  ${item.name}  ${item.id}"
+    } else {
+        "$mark ${item.kind}  ${item.name} (${year})  ${item.id}"
+    }
+}
+
+fn item_lines(items: Vec<jellydl.jellyfin.Item>, server: str, ledger: jellydl.core.Ledger) -> str {
+    let out = ""
+    for item in items {
+        out.push(item_line(item.clone(), ledger.contains(server.clone(), item.id.clone())))
+        out.push("\n")
+    }
+    out
+}
+
+/// Runs one tool and returns its text. Failures come back as text with `is_error` set through the
+/// `err` flag the caller reads afterwards; this function never fails, so the server keeps serving.
+fn run_tool(name: str, line: str, dir: str, socket: str) -> (str, bool) needs { std.sys.Fs, std.sys.Net, std.os.Libc, http.Client } {
+    if name == "jellydl_status" || name == "jellydl_ping" {
+        let command = if name == "jellydl_status" { "status" } else { "ping" }
+        let reply = try { jellydl.daemon.ask(socket.clone(), command)? } catch { _ => "" }
+        if reply == "" {
+            ("no daemon answers on its socket. Start one with: jellydl daemon", true)
+        } else {
+            (reply, false)
+        }
+    } else if name == "jellydl_config" {
+        try {
+            let c = jellydl.store.load_config(dir.clone())?
+            ("server: ${c.server}\nroot: ${c.root}\nsigned in: ${!c.token.is_empty()}", false)
+        } catch {
+            _ => ("the config could not be read", true)
+        }
+    } else if name == "jellydl_downloaded" {
+        try {
+            ("Downloaded: ${jellydl.store.load_ledger(dir.clone())?.len()}", false)
+        } catch {
+            _ => ("the ledger could not be read", true)
+        }
+    } else if name == "jellydl_watched" {
+        try {
+            let ids = jellydl.store.load_watch(dir.clone())?
+            if ids.is_empty() {
+                ("no containers queued for sync", false)
+            } else {
+                ("${std.text.join(ids, "\n")}", false)
+            }
+        } catch {
+            _ => ("the watch list could not be read", true)
+        }
+    } else if name == "jellydl_libraries" || name == "jellydl_playlists" || name == "jellydl_search" || name == "jellydl_item" || name == "jellydl_playlist" {
+        run_server_tool(name, line, dir)
+    } else {
+        ("unknown tool: $name", true)
+    }
+}
+
+/// The tools that ask the Jellyfin server through the stored session. `run_tool` forwards here so
+/// the local and daemon tools stay separate from the network ones.
+fn run_server_tool(name: str, line: str, dir: str) -> (str, bool) needs { std.sys.Fs, http.Client } {
+    let config = try { jellydl.store.load_config(dir.clone())? } catch {
+        _ => return ("the stored session could not be loaded", true)
+    }
+    if config.token.is_empty() {
+        return ("not signed in. First run: jellydl login <server-url> <user>", true)
+    }
+    let session = jellydl.jellyfin.Session { base: config.server.clone(), token: config.token.clone(), user_id: config.user_id.clone() }
+    try {
+        if name == "jellydl_libraries" {
+            (item_lines(jellydl.jellyfin.libraries(session.clone(), config.device_id.clone())?.items, config.server.clone(), jellydl.core.Ledger.new()), false)
+        } else if name == "jellydl_playlists" {
+            (item_lines(jellydl.jellyfin.playlists(session.clone(), config.device_id.clone())?.items, config.server.clone(), jellydl.core.Ledger.new()), false)
+        } else if name == "jellydl_search" {
+            let term = string_arg(line.clone(), "term")
+            if term == "" {
+                ("missing required argument: term", true)
+            } else {
+                let page = jellydl.jellyfin.children(session.clone(), config.device_id.clone(), "", "Movie,Series,Episode,Audio,MusicAlbum", term)?
+                (item_lines(page.items, config.server.clone(), jellydl.store.load_ledger(dir.clone())?), false)
+            }
+        } else if name == "jellydl_item" {
+            let id = string_arg(line.clone(), "id")
+            if id == "" {
+                ("missing required argument: id", true)
+            } else {
+                (item_line(jellydl.jellyfin.item(session.clone(), config.device_id.clone(), id)?, false), false)
+            }
+        } else {
+            let id = string_arg(line.clone(), "id")
+            if id == "" {
+                ("missing required argument: id", true)
+            } else {
+                (item_lines(jellydl.jellyfin.playlist_items(session.clone(), config.device_id.clone(), id)?.items, config.server.clone(), jellydl.store.load_ledger(dir.clone())?), false)
+            }
+        }
+    } catch {
+        _ => ("the server did not answer; check the connection and the stored session", true)
+    }
+}
+
 /// Answers a message that does not need the daemon. Returns "" for a notification (no id) and for
 /// `tools/call`, which `handle` answers.
 pub fn respond(line: str) -> str {
@@ -110,33 +227,25 @@ pub fn respond(line: str) -> str {
     }
 }
 
-/// Answers one message. A tool call asks the daemon at `socket`; without a daemon the tool reports
-/// an error instead of failing the server.
-pub fn handle(line: str, socket: str) -> str needs { std.sys.Net, std.os.Libc } {
+/// Answers one message. A tool call asks the daemon at `socket` or reads state from `dir`; without
+/// a daemon, or without a stored session, the tool reports an error instead of failing the server.
+pub fn handle(line: str, dir: str, socket: str) -> str needs { std.sys.Fs, std.sys.Net, std.os.Libc, http.Client } {
     let method = unquote(raw_field(line.clone(), "method"))
     if method != "tools/call" {
         return respond(line)
     }
     let id = raw_field(line.clone(), "id")
     let name = unquote(raw_field(line.clone(), "name"))
-    let command = if name == "jellydl_status" { "status" } else if name == "jellydl_ping" { "ping" } else { "" }
-    if command == "" {
-        return failure(id, -32602, "unknown tool: $name")
-    }
-    let reply = try { jellydl.daemon.ask(socket.clone(), command)? } catch { _ => "" }
-    if reply == "" {
-        result(id, tool_text("no daemon answers on its socket. Start one with: jellydl daemon", true))
-    } else {
-        result(id, tool_text(reply, false))
-    }
+    let (text, is_error) = run_tool(name, line, dir, socket)
+    result(id, tool_text(text, is_error))
 }
 
 /// Reads messages from stdin until it closes and writes each answer as one line.
-pub fn serve(socket: str) needs { std.sys.Stdio, std.sys.Net, std.os.Libc } fails { std.sys.IoError, std.io.TooLong, std.Malformed } {
+pub fn serve(socket: str, dir: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Net, std.os.Libc, http.Client } fails { std.sys.IoError, std.io.TooLong, std.Malformed } {
     let reader = std.io.StdinLineReader.new(std.io.Options.default())
     loop {
         if reader.next_line()? is .Some(line) {
-            let answer = handle(line, socket.clone())
+            let answer = handle(line, dir.clone(), socket.clone())
             if answer != "" {
                 std.sys.Stdio.write_out("$answer\n")?
             }
