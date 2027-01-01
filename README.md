@@ -4,6 +4,14 @@ Downloads movies, series and music from a Jellyfin server. Downloads can be stop
 
 ![Demo of the browser: marking three movies and downloading them](docs/demo.gif)
 
+## Download
+
+Binaries for macOS (Apple Silicon and Intel), Linux (x86-64 and arm64) and Windows (x86-64) are on the [releases page](https://github.com/yedoma-labs/jellydl/releases). Each release has a `SHA256SUMS` file to check the downloads against.
+
+This project uses the SignPath Foundation for code signing: the Windows program will be signed with a certificate from the SignPath Foundation, free code signing for open source projects, certificate by SignPath Foundation, as soon as the application is approved. Signing is provided through [SignPath.io](https://signpath.io).
+
+Homebrew (macOS and Linux): `brew install yedoma-labs/tap/jellydl` (once the formula is published).
+
 ## Usage
 
 ```sh
