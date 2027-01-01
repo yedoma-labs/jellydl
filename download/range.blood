@@ -1,0 +1,41 @@
+namespace jellydl.download
+
+/// First byte of a `Content-Range: bytes A-B/T` value, or 0 when it is malformed.
+pub fn content_range_start(value: str) -> u64 {
+    let parts = value.trim().split(" ")
+    if parts.len() < 2 {
+        return 0
+    }
+    let span = parts[1].split("-")
+    if span.len() < 2 {
+        return 0
+    }
+    std.num.parse_u64(span[0]) ?? 0
+}
+
+/// Total size from `Content-Range: bytes A-B/T` or `bytes */T`, or 0 when unknown.
+pub fn content_range_total(value: str) -> u64 {
+    let slash = value.split("/")
+    if slash.len() < 2 {
+        return 0
+    }
+    let last = slash[slash.len() - 1].trim()
+    if last == "*" {
+        return 0
+    }
+    std.num.parse_u64(last) ?? 0
+}
+
+/// Parses a decimal length header; 0 when it is missing or malformed.
+pub fn parse_len(value: str) -> u64 {
+    std.num.parse_u64(value.trim()) ?? 0
+}
+
+/// Folder part of a path such as "a/b/c.txt" ("a/b"); "." when there is none.
+pub fn folder_of(path: str) -> str {
+    let parts = path.split("/")
+    if parts.len() < 2 {
+        return "."
+    }
+    std.text.join(parts.slice(0, parts.len() - 1), "/")
+}

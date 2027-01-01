@@ -1,0 +1,101 @@
+namespace jellydl.download
+
+
+/// What to fetch: the URL, the auth header value, the folder and the final file.
+pub struct Job {
+    pub url: str,
+    pub auth: str,
+    pub dir: str,
+    pub target: str,
+    pub allow_http: bool = false,
+    pub allow_private: bool = false,
+}
+
+/// How one job ended.
+@derive(Copy, Eq) pub enum Outcome {
+    /// Bytes were written in this run and the file is now complete.
+    Written { bytes: u64 },
+    /// The partial file already held the whole item; only the rename ran.
+    AlreadyComplete,
+}
+
+/// Errors the engine reports itself. Transport errors come from `http`.
+pub enum DownloadError {
+    /// The server answered with a status this download cannot use.
+    Status { code: u64 },
+    /// The range reply does not continue the partial file.
+    BadRange { have: u64 },
+    /// The body ended before the reported size.
+    Short { got: u64, want: u64 },
+}
+
+/// Size of the partial file, or 0 when there is none.
+pub fn part_size(part: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(part)? {
+        std.sys.Fs.stat(part)?.len
+    } else {
+        0
+    }
+}
+
+/// Downloads `job.url` into `<target>.part` and renames it once complete.
+/// An interrupted run leaves the partial file; the next run continues from
+/// its size with `Range: bytes=N-`.
+pub fn fetch(job: Job, on_progress: (u64, u64) -> ()) -> Outcome
+    needs { std.sys.Fs, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup }
+    fails { http.ClientError, http.InvalidHeader, std.sys.IoError, DownloadError } {
+    let part = "${job.target}.part"
+    std.sys.Fs.make_dir_all(job.dir)?
+    let have = part_size(part)?
+    let base = http.ClientRequest.get(job.url)
+        .with_header("X-Emby-Authorization", job.auth)?
+        .with_timeout(http.ClientTimeout.streaming())
+    let req = if have > 0 { base.with_header("Range", "bytes=$have-")? } else { base }
+    let s = http.HttpStream.open(req, http.StreamConfig { allow_http: job.allow_http, allow_private_ips: job.allow_private })?
+    defer http.HttpStream.close(move s)
+
+    let status = s.status()
+    let declared = s.header("Content-Range") ?? ""
+    if status == 416 {
+        // The server has nothing past `have`: the partial file may be the whole item.
+        if have > 0 && content_range_total(declared) == have {
+            std.sys.Fs.rename(part, job.target)?
+            return .AlreadyComplete
+        }
+        fail .BadRange { have: have }
+    }
+    if status != 200 && status != 206 {
+        fail .Status { code: status.to_u64() }
+    }
+    let resumed = status == 206 && have > 0 && content_range_start(declared) == have
+    if status == 206 && !resumed {
+        fail .BadRange { have: have }
+    }
+    let start = if resumed { have } else { 0 }
+    let want = if resumed { content_range_total(declared) } else { parse_len(s.header("Content-Length") ?? "") }
+    // A finished file of the same size is already on disk: adopt it, do not write it again.
+    if !resumed && want > 0 && std.sys.Fs.exists(job.target)? && std.sys.Fs.stat(job.target)?.len == want {
+        return .AlreadyComplete
+    }
+    let how = if resumed { std.sys.OpenHow.Append } else { std.sys.OpenHow.Truncate }
+    let fd = std.sys.Fs.open(part, how)?
+    defer std.sys.Fs.close_quiet(move fd)
+
+    let written = 0
+    let reported = 0
+    loop {
+        let .Some(chunk) = s.next_chunk()? else { break () }
+        std.sys.Fs.write_all(fd, chunk.view_of())?
+        written = written + chunk.len()
+        // Report every MiB and at the end, not for every chunk.
+        if written - reported >= 1048576 || (want > 0 && start + written == want) {
+            reported = written
+            on_progress(start + written, want)
+        }
+    }
+    if want > 0 && start + written != want {
+        fail .Short { got: start + written, want: want }
+    }
+    std.sys.Fs.rename(part, job.target)?
+    .Written { bytes: written }
+}

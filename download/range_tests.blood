@@ -1,0 +1,12 @@
+namespace jellydl.download
+
+test "content range start and total are read from 206 replies" {
+    assert content_range_start("bytes 40-99/100") == 40
+    assert content_range_total("bytes 40-99/100") == 100
+}
+
+test "unsatisfiable ranges report the total" {
+    assert content_range_total("bytes */500") == 500
+    assert content_range_total("garbage") == 0
+    assert content_range_start("garbage") == 0
+}
