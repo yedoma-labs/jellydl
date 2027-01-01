@@ -29,6 +29,20 @@ fn worker(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds
             // One pass per round: marks made during a pass join the batch without another Start.
             loop {
             for i in 0..items.len() {
+                // Marks made while the last file downloaded take effect before the next file starts.
+                loop {
+                    if held.try_recv() is .Ok(parked) {
+                        if parked is .Toggle { index } {
+                            if !done[index] {
+                                marks[index] = !marks[index]
+                            }
+                        } else {
+                            later.push(parked)
+                        }
+                    } else {
+                        break ()
+                    }
+                }
                 if marks[i] && !done[i] {
                     marks[i] = false
                     let index = i
