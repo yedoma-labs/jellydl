@@ -33,3 +33,7 @@ Sleep 1s
 Type "jellydl status"
 Enter
 Sleep 3s
+
+Type "jellydl search nimbus"
+Enter
+Sleep 3s
