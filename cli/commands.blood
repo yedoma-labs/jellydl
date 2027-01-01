@@ -132,6 +132,10 @@ pub fn expand_playlist(ctx: Ctx, playlist_id: str) -> Vec<jellydl.jellyfin.Item>
 pub fn catalog(ctx: Ctx) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
     let out: Vec<jellydl.jellyfin.Item> = []
     for lib in jellydl.jellyfin.libraries(ctx.session.clone(), ctx.config.device_id.clone())?.items {
+        // The playlists library lists the same playlists again, without sizes; they come from playlists() below.
+        if (lib.collection_type.clone() ?? "") == "playlists" {
+            continue
+        }
         for item in expand(ctx.clone(), lib.id.clone())? {
             out.push(item.clone())
         }
