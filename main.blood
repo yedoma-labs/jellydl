@@ -104,7 +104,7 @@ fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs 
             std.tasks.Task.join_ok(move loader)
         }
         if items is .None {
-            report("the catalog could not be loaded. Check the server address and your network, then start again")
+            report_action("the catalog could not be loaded. Check the server address and your network, then start again")
             return ()
         }
         let items = items ?? Vec.new<jellydl.jellyfin.Item>()
@@ -220,6 +220,13 @@ fn report(msg: str) -> u8 needs { std.sys.Stdio, std.sys.Env } {
     1
 }
 
+/// A message that needs the user to act, such as signing in: the banner with the version and the
+/// project address is shown above it, so the screen says which program this is.
+fn report_action(msg: str) -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    std.sys.Stdio.eprintln(jellydl.cli.banner())
+    report(msg)
+}
+
 /// Turns every failure into one readable line. Technical detail stays out of it.
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
     // Help and version need no config and no network, so they answer before anything else.
@@ -232,6 +239,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
     }
     // An unknown command is reported before any config is read.
     if argv.len() > 0 && !known_command(argv[0].clone()) {
+        std.sys.Stdio.eprintln(jellydl.cli.banner())
         std.sys.Stdio.eprintln("jellydl: unknown command '${argv[0]}', see jellydl --help")
         return 2
     }
@@ -257,9 +265,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
             }
             0
         } catch {
-            jellydl.cli.AppError.NotLoggedIn => report("not signed in. First run: jellydl login <server-url> <user>"),
+            jellydl.cli.AppError.NotLoggedIn => report_action("not signed in. First run: jellydl login <server-url> <user>"),
             jellydl.cli.AppError.NotFound { id } => report("no item with ID $id"),
-            jellydl.cli.AppError.Usage { text } => report("usage: $text"),
+            jellydl.cli.AppError.Usage { text } => report_action("usage: $text"),
             jellydl.download.DownloadError.Status { code } => report("the server answered with HTTP $code; the file cannot be downloaded this way"),
             jellydl.download.DownloadError.BadRange { have } => report("the server does not continue at byte $have; the download starts over"),
             jellydl.download.DownloadError.Short { got, want } => report("connection lost after $got of $want bytes. Run again to resume"),
