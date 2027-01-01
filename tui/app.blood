@@ -66,6 +66,8 @@ pub struct State {
     pub sort: u64,
     /// Playlists that are in the sync list (`w` toggles them).
     pub watched: Vec<bool>,
+    /// Index of the item shown on the details page (page 4).
+    pub detail: u64,
 }
 
 /// Bytes of all marked items that are not downloaded yet.
@@ -127,7 +129,7 @@ pub fn State.new(move items: Vec<jellydl.jellyfin.Item>, move done: Vec<bool>) -
         marked.push(false)
         watched.push(false)
     }
-    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0, query: "", input: "", typing: false, notice: "", page: 0, log: [], confirm: false, speed: 0, prev_at: 0, prev_got: 0, prev_index: 0, batch_total: 0, batch_done: 0, ask_start: false, retry: [], server: "", root: "", editing: false, sort: 0, watched: watched }
+    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0, query: "", input: "", typing: false, notice: "", page: 0, log: [], confirm: false, speed: 0, prev_at: 0, prev_got: 0, prev_index: 0, batch_total: 0, batch_done: 0, ask_start: false, retry: [], server: "", root: "", editing: false, sort: 0, watched: watched, detail: 0 }
 }
 
 /// ASCII lowercase. Other bytes are kept as they are.
@@ -238,12 +240,18 @@ pub fn count_true(flags: Vec<bool>) -> u64 {
 /// Applies one worker report to the state.
 pub fn State.apply(mut s: State, msg: Msg) {
     if msg is .Progress { index, done, total, at } {
-        if index == s.prev_index && s.prev_at > 0 && at > s.prev_at && done >= s.prev_got {
-            s.speed = (done - s.prev_got) * 1000000000 / (at - s.prev_at).to_u64()
+        // The speed is sampled once per second and smoothed, so the display does not jump
+        // with every network chunk.
+        if index != s.prev_index || s.prev_at == 0 {
+            s.prev_index = index
+            s.prev_at = at
+            s.prev_got = done
+        } else if at - s.prev_at >= 1000000000 && done >= s.prev_got {
+            let sample = (done - s.prev_got) * 1000000000 / (at - s.prev_at).to_u64()
+            s.speed = if s.speed == 0 { sample } else { (s.speed * 7 + sample * 3) / 10 }
+            s.prev_at = at
+            s.prev_got = done
         }
-        s.prev_index = index
-        s.prev_at = at
-        s.prev_got = done
         s.current = index
         s.got = done
         s.want = total

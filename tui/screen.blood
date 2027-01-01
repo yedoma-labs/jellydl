@@ -7,7 +7,9 @@ pub const VISIBLE_ROWS: u64 = 18
 pub fn status_line(s: State) -> str {
     if s.running {
         let pct = if s.want > 0 { s.got * 100 / s.want } else { 0 }
-        "downloading ${s.current + 1}: $pct%  ·  done ${s.finished}  ·  failed ${s.failed}"
+        let waiting = State.chosen_count(s.clone())
+        let waiting_size = fmt_bytes(State.planned_size(s.clone()))
+        "downloading ${s.current + 1}: $pct%  ·  done ${s.finished}  ·  failed ${s.failed}  ·  waiting $waiting ($waiting_size)"
     } else if s.finished + s.failed > 0 {
         "finished ${s.finished}  ·  failed ${s.failed}"
     } else {
@@ -91,6 +93,8 @@ pub fn draw(s: State, mut v: tui.View<Msg>) {
         draw_downloads(s, mut v)
     } else if s.page == 2 {
         draw_help(s, mut v)
+    } else if s.page == 4 {
+        draw_details(s, mut v)
     } else if s.page == 3 {
         draw_settings(s, mut v)
     } else {
@@ -127,6 +131,46 @@ pub fn draw_settings(s: State, mut v: tui.View<Msg>) {
 }
 
 /// The help page: every key in one place.
+/// The details page: everything the server reported for one item, and where it stands.
+pub fn draw_details(s: State, mut v: tui.View<Msg>) {
+    let i = s.detail
+    let it = s.items[i].clone()
+    let size = item_size(it.clone())
+    let size_text = if size == 0 { "not reported by the server" } else { fmt_bytes(size) }
+    let status = if s.done[i] { "downloaded" } else if s.marked[i] { "marked, waits for the next start" } else { "not marked" }
+    v.col(tui.Box { padding: tui.Insets { left: 1, right: 1, top: 0, bottom: 0 } }) { mut v =>
+        v.text(it.name.clone(), .{ bold: true, foreground: ink(CYAN) })
+        v.text("", .{})
+        v.text("type       ${it.kind}", .{})
+        v.text("year       ${year_text(it.year.clone())}", .{})
+        if it.series is .Some(series) {
+            v.text("series     $series", .{})
+        }
+        if it.season is .Some(season) {
+            v.text("season     $season", .{})
+        }
+        if it.number is .Some(number) {
+            v.text("episode    $number", .{})
+        }
+        if it.album is .Some(album) {
+            v.text("album      $album", .{})
+        }
+        if it.album_artist is .Some(artist) {
+            v.text("artist     $artist", .{})
+        }
+        if it.container is .Some(container) {
+            v.text("format     $container", .{})
+        }
+        v.text("size       $size_text", .{})
+        v.text("status     $status", .{})
+        if s.watched[i] {
+            v.text("sync       in the sync list (playlists are refreshed)", .{})
+        }
+        v.text("", .{})
+        v.text("esc back · g download · q quit", .{ dim: true })
+    }
+}
+
 pub fn draw_help(s: State, mut v: tui.View<Msg>) {
     v.col(tui.Box { padding: tui.Insets { left: 1, right: 1, top: 0, bottom: 0 } }) { mut v =>
         v.text("jellydl · keys", .{ bold: true, foreground: ink(CYAN) })
@@ -135,7 +179,8 @@ pub fn draw_help(s: State, mut v: tui.View<Msg>) {
         v.text("space          mark or unmark the item", .{})
         v.text("a              mark all visible items, or clear them", .{})
         v.text("o              sort by year, newest first (again: list order)", .{})
-        v.text("enter          download the marked items (asks first)", .{})
+        v.text("enter          details of the item (esc goes back)", .{})
+        v.text("g              download the marked items (asks first)", .{})
         v.text("tab            downloads page: x cancel file, r retry failed", .{})
         v.text("s              settings: download folder", .{})
         v.text("? or Esc       back from this page", .{})
@@ -198,10 +243,11 @@ pub fn draw_browse(s: State, mut v: tui.View<Msg>) {
     let vis = State.visible(s.clone())
     let total = vis.len()
     let marked = count_true(s.marked.clone())
+    let planned = fmt_bytes(State.planned_size(s.clone()))
     let start = if s.cursor < VISIBLE_ROWS / 2 { 0 } else { std.num.min(s.cursor - VISIBLE_ROWS / 2, total.saturating_sub(VISIBLE_ROWS)) }
     let end = std.num.min(start + VISIBLE_ROWS, total)
     v.col(tui.Box { padding: tui.Insets { left: 1, right: 1, top: 0, bottom: 0 } }) { mut v =>
-        v.text("jellydl · ${s.items.len()} items · $marked marked", .{ bold: true, foreground: ink(CYAN) })
+        v.text("jellydl · ${s.items.len()} items · $marked marked · $planned", .{ bold: true, foreground: ink(CYAN) })
         v.text("server ${s.server} · signed in", .{ dim: true })
         v.text(status_line(s.clone()), .{ foreground: status_ink(s.clone()) })
         if !s.query.is_empty() {
@@ -225,7 +271,7 @@ pub fn draw_browse(s: State, mut v: tui.View<Msg>) {
         if s.typing {
             v.text("> ${s.input}_", .{ bold: true })
         } else {
-            v.text("↑↓ move · space mark · a mark all · enter download · / command · tab downloads · ? help · q quit", .{ dim: true })
+            v.text("↑↓ move · space mark · a mark all · enter details · g download · / command · tab downloads · ? help · q quit", .{ dim: true })
         }
     }
 }
@@ -281,6 +327,23 @@ pub fn on_key(mut s: State, ev: terminal.Event, cmds: std.sync.Sink<Command>) ->
                 s.notice = ""
             } else if code == terminal.KEY_ESCAPE || code == 's' {
                 s.page = 0
+            } else if code == 'q' || code == 3 {
+                s.confirm = true
+                s.notice = "quit? y = yes, any other key = no"
+            }
+            return .Redraw
+        }
+        // The details page: Escape or backspace goes back, g starts the marked items from there.
+        if s.page == 4 {
+            if code == terminal.KEY_ESCAPE || code == terminal.KEY_BACKSPACE {
+                s.page = 0
+            } else if code == 'g' {
+                s.page = 0
+                if !s.running && State.chosen_count(s.clone()) > 0 {
+                    let size = fmt_bytes(State.planned_size(s.clone()))
+                    s.ask_start = true
+                    s.notice = "download ${State.chosen_count(s.clone())} items, $size? y = yes, any other key = no"
+                }
             } else if code == 'q' || code == 3 {
                 s.confirm = true
                 s.notice = "quit? y = yes, any other key = no"
@@ -372,6 +435,12 @@ pub fn on_key(mut s: State, ev: terminal.Event, cmds: std.sync.Sink<Command>) ->
             s.cursor = 0
             s.notice = if s.sort == 1 { "sorted by year, newest first" } else { "list order" }
         } else if code == terminal.KEY_ENTER {
+            let vis = State.visible(s.clone())
+            if vis.len() > 0 {
+                s.detail = vis[s.cursor]
+                s.page = 4
+            }
+        } else if code == 'g' {
             if !s.running && State.chosen_count(s.clone()) > 0 {
                 let size = fmt_bytes(State.planned_size(s.clone()))
                 s.ask_start = true
