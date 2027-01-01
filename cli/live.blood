@@ -15,29 +15,38 @@ fn worker(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds
             if !done[index] {
                 marks[index] = !marks[index]
             }
-        } else {
+        } else if cmd is .Start {
             for i in 0..items.len() {
                 if marks[i] && !done[i] {
                     marks[i] = false
                     let index = i
-                    let ok = try {
+                    // Reason codes for the screen: 0 ok, 1 cancelled, 3 bad range, 4 short read,
+                    // 5 no connection, 6 other, 100+N the server answered HTTP N.
+                    let reason: u64 = try {
                         // A playlist row downloads every file of the playlist; files already in the ledger are skipped.
                         if items[i].kind == "Playlist" {
                             for f in jellydl.cli.expand_playlist(ctx.clone(), items[i].id.clone())? {
-                                fetch_item(ctx.clone(), f.clone(), false, { (d: u64, t: u64) -> () => { let _ = out.try_send(jellydl.tui.Msg.Progress { index: index, done: d, total: t, at: std.time.wall_ns() }); let _w = waker.wake() } })?
+                                fetch_item(ctx.clone(), f.clone(), false, { (d: u64, t: u64) -> bool => { let _ = out.try_send(jellydl.tui.Msg.Progress { index: index, done: d, total: t, at: std.time.wall_ns() }); let _w = waker.wake(); if cmds.try_recv() is .Ok(c) { if c is .Cancel { false } else { true } } else { true } } })?
                             }
                         } else {
-                            fetch_item(ctx.clone(), items[i].clone(), false, { (d: u64, t: u64) -> () => { let _ = out.try_send(jellydl.tui.Msg.Progress { index: index, done: d, total: t, at: std.time.wall_ns() }); let _w = waker.wake() } })?
+                            fetch_item(ctx.clone(), items[i].clone(), false, { (d: u64, t: u64) -> bool => { let _ = out.try_send(jellydl.tui.Msg.Progress { index: index, done: d, total: t, at: std.time.wall_ns() }); let _w = waker.wake(); if cmds.try_recv() is .Ok(c) { if c is .Cancel { false } else { true } } else { true } } })?
                         }
-                        true
-                    } catch { _ => false }
-                    if ok {
+                        0u64
+                    } catch {
+                        jellydl.download.DownloadError.Cancelled => 1u64,
+                        jellydl.download.DownloadError.Status { code } => 100u64 + code,
+                        jellydl.download.DownloadError.BadRange { .. } => 3u64,
+                        jellydl.download.DownloadError.Short { .. } => 4u64,
+                        http.ClientError.Request { .. } => 5u64,
+                        _ => 6u64,
+                    }
+                    if reason == 0u64 {
                         done[i] = true
                         count = count + 1
                         let _ = out.send(move jellydl.tui.Msg.Finished { index: index })
                         let _w = waker.wake()
                     } else {
-                        let _ = out.send(move jellydl.tui.Msg.Failed { index: index })
+                        let _ = out.send(move jellydl.tui.Msg.Failed { index: index, reason: reason })
                         let _w = waker.wake()
                     }
                 }
@@ -62,6 +71,8 @@ pub fn browse(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, done: Vec<bool>) -> (
     defer terminal.WakeChannel.close(move wake)
     let waker = terminal.WakeChannel.waker(wake)
     let state = jellydl.tui.State.new(items.clone(), done.clone())
+    state.server = ctx.config.server.clone()
+    state.root = ctx.config.root.clone()
     scope {
         let t = fork { worker(ctx.clone(), items.clone(), mut done.clone(), cmds, rx, waker) }
         // Resume what an earlier run left pending: mark those items and start them right away.
@@ -87,6 +98,15 @@ pub fn browse(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, done: Vec<bool>) -> (
             { mut s, ev, _ => jellydl.tui.on_key(mut s, ev, cmd_sink) },
         )
         std.sync.Sink.release(move cmd_sink)
+        // A download folder changed on the settings page is saved with the config.
+        if state.root != ctx.config.root {
+            let cfg = ctx.config.clone()
+            cfg.root = state.root.clone()
+            let _root_saved = try { jellydl.store.save_config(ctx.dir.clone(), cfg)?; true } catch { _ => false }
+            if !_root_saved {
+                std.sys.Stdio.eprintln("jellydl: could not save the download folder")
+            }
+        }
         // Save what is still pending, so the next start can resume it (an empty list clears it).
         let pending: Vec<str> = []
         for i in 0..items.len() {

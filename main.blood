@@ -145,13 +145,13 @@ fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs 
 }
 
 /// Prints one line on stderr and ends with exit status 1.
-fn report(msg: str) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("jellydl: $msg")
+fn report(msg: str) -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    std.sys.Stdio.eprintln("${jellydl.cli.paint("31", "jellydl:")} $msg")
     1
 }
 
 /// Turns every failure into one readable line. Technical detail stays out of it.
-pub fn main() -> u8 needs { std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
     provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys } {
         try {
             let args = std.os.args()

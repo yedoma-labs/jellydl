@@ -11,11 +11,24 @@ pub fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("$line\n")?
 }
 
+/// Wraps text in an ANSI color code. Returns the text unchanged when NO_COLOR is set or TERM is dumb.
+pub fn paint(code: str, text: str) -> str needs { std.sys.Env } {
+    if std.sys.Env.var("NO_COLOR") is .Some(_) {
+        return text.clone()
+    }
+    if std.sys.Env.var("TERM") is .Some(term) {
+        if term == "dumb" {
+            return text.clone()
+        }
+    }
+    "\u{1b}[${code}m$text\u{1b}[0m"
+}
+
 /// Overwrites the current terminal line with a progress bar.
-pub fn progress(done: u64, total: u64) needs { std.sys.Stdio } {
+pub fn progress(done: u64, total: u64) needs { std.sys.Stdio, std.sys.Env } {
     let pct = if total > 0 { done * 100 / total } else { 0 }
     let filled = pct / 5
-    let bar = "${"#".repeat(filled)}${" ".repeat(20 - filled)}"
+    let bar = paint("36", "${"#".repeat(filled)}${" ".repeat(20 - filled)}")
     try {
         std.sys.Stdio.write_out("\r  [$bar] $pct%  ${done / 1048576} MiB")?
     } catch {
@@ -40,7 +53,7 @@ pub fn load_ctx(dir: str) -> Ctx needs { std.sys.Fs } fails { std.sys.IoError, s
 }
 
 /// Logs in and stores the token. The password comes from JELLYDL_PASSWORD or stdin and is not stored.
-pub fn login(dir: str, server: str, user: str, home: str, password: str) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Clock } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError } {
+pub fn login(dir: str, server: str, user: str, home: str, password: str) -> () needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, http.Client, std.sys.Clock } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError } {
     let device = "jellydl-${std.time.wall_ns() % 1000000}"
     let s = jellydl.jellyfin.login(server.clone(), device.clone(), user, password)?
     let old = jellydl.store.load_config(dir)?
@@ -54,17 +67,17 @@ pub fn login(dir: str, server: str, user: str, home: str, password: str) -> () n
         allow_private: true,
     }
     if c.allow_http {
-        say("warning: $server uses plain http; the password and token travel unencrypted")?
+        say(paint("33", "warning: $server uses plain http; the password and token travel unencrypted"))?
     }
     jellydl.store.save_config(dir.clone(), c)?
-    say("signed in to $server")?
+    say(paint("32", "signed in to $server"))?
 }
 
 /// Downloads one item unless the ledger says it is already there. Marks it in
 /// the ledger only after the file is complete.
 /// Downloads one item unless it is already in the ledger, reports progress and marks it on success.
 /// Returns false when the item was already there. Prints nothing, so the browser can use it.
-pub fn fetch_item(ctx: Ctx, item: jellydl.jellyfin.Item, force: bool, on_progress: (u64, u64) -> ()) -> bool needs { std.sys.Fs, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError, jellydl.download.DownloadError } {
+pub fn fetch_item(ctx: Ctx, item: jellydl.jellyfin.Item, force: bool, on_progress: (u64, u64) -> bool) -> bool needs { std.sys.Fs, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError, jellydl.download.DownloadError } {
     let ledger = jellydl.store.load_ledger(ctx.dir.clone())?
     if !force && ledger.contains(ctx.config.server.clone(), item.id.clone()) {
         return false
@@ -87,11 +100,11 @@ pub fn fetch_item(ctx: Ctx, item: jellydl.jellyfin.Item, force: bool, on_progres
 }
 
 /// Command-line download: one line per file, with a progress bar.
-pub fn download_one(ctx: Ctx, item: jellydl.jellyfin.Item, force: bool) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError, jellydl.download.DownloadError } {
+pub fn download_one(ctx: Ctx, item: jellydl.jellyfin.Item, force: bool) -> () needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError, jellydl.download.DownloadError } {
     let rel = jellydl.jellyfin.relative_path(item.clone())
-    say("  > $rel")?
-    if !fetch_item(ctx, item.clone(), force, { (done: u64, total: u64) -> () => progress(done, total) })? {
-        say("  = ${item.name} (already downloaded)")?
+    say("  ${paint("32", ">")} $rel")?
+    if !fetch_item(ctx, item.clone(), force, { (done: u64, total: u64) -> bool => { progress(done, total); true } })? {
+        say("  ${paint("90", "= ${item.name} (already downloaded)")}")?
         return ()
     }
     say("")?
