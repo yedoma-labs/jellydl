@@ -1,0 +1,273 @@
+/// The daemon's HTTP adapter: the same daemon, a second door. It listens on loopback only
+/// (127.0.0.1, port from `JELLYDL_HTTP_PORT`, default 8765) and serves the web interface plus a
+/// small read-only JSON API. Downloads and shutdown stay off the wire: the Unix socket and the CLI
+/// own those, and the socket's 0600 file mode is the only access control either door has.
+namespace jellydl.daemon.http
+
+/// Default HTTP port; override with `JELLYDL_HTTP_PORT`.
+pub const DEFAULT_PORT: u16 = 8765
+
+/// The HTTP port to listen on: `JELLYDL_HTTP_PORT` when it parses as a usable port, else the default.
+pub fn http_port() -> u16 needs { std.sys.Env } {
+    if std.sys.Env.var("JELLYDL_HTTP_PORT") is .Some(raw) {
+        let parsed: u64 = try { std.num.parse_u64(raw.trim())? } catch { _ => 0 }
+        if parsed >= 1 && parsed <= 65535 {
+            return parsed.to_u16()
+        }
+    }
+    DEFAULT_PORT
+}
+
+/// A JSON string literal for `s`: quotes, backslashes and control characters are escaped.
+pub fn json_escape(s: str) -> str {
+    let b = std.text.Builder.with_capacity(s.len() + 2)
+    b.push_str("\"")
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == 34 || c == 92 {
+            b.push_str("\\")
+        }
+        if c == 10 {
+            b.push_str("\\n")
+        } else if c == 13 {
+            b.push_str("\\r")
+        } else if c == 9 {
+            b.push_str("\\t")
+        } else {
+            b.push_str(sub(s.clone(), i, i + 1))
+        }
+    }
+    b.push_str("\"")
+    b.finish()
+}
+
+fn sub(s: str, from: u64, to: u64) -> str {
+    let b = std.text.Builder.with_capacity(to - from)
+    b.push_str_range(s.clone(), from, to - from)
+    b.finish()
+}
+
+/// The path part of a request target, without the `?query`.
+pub fn path_of(target: str) -> str {
+    let at = try { std.text.find(target.clone(), "?")? } catch { _ => target.len() }
+    sub(target.clone(), 0, at)
+}
+
+/// The value of one `key=value` pair in a query string, percent-decoded (`+` becomes a space).
+/// Empty when the key is missing.
+pub fn query_param(query: str, key: str) -> str {
+    for pair in query.split("&") {
+        if pair.starts_with("${key}=") {
+            return percent_decode(sub(pair.clone(), key.len() + 1, pair.len()))
+        }
+    }
+    ""
+}
+
+fn hex_val(c: u8) -> u64 {
+    if c >= 48 && c <= 57 { (c - 48).to_u64() } else if c >= 97 && c <= 102 { (c - 87).to_u64() } else if c >= 65 && c <= 70 { (c - 55).to_u64() } else { 255 }
+}
+
+fn percent_decode(s: str) -> str {
+    let bytes = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 43 {
+            bytes.push_byte(32)
+            i = i + 1
+        } else if c == 37 && i + 2 < s.len() {
+            let hi = hex_val(s.byte(i + 1))
+            let lo = hex_val(s.byte(i + 2))
+            if hi != 255 && lo != 255 {
+                bytes.push_byte((hi * 16 + lo).to_u8())
+                i = i + 3
+            } else {
+                bytes.push_byte(37)
+                i = i + 1
+            }
+        } else {
+            bytes.push_byte(c)
+            i = i + 1
+        }
+    }
+    try { bytes.to_str()? } catch { _ => s.clone() }
+}
+
+/// The web interface: a single page that talks to this adapter's `/api/*` routes.
+pub const INDEX: str = """
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><title>jellydl</title>
+<style>body{font-family:system-ui;margin:2rem;max-width:60rem}li{margin:.3rem 0}.err{color:#b00}</style></head>
+<body><h1>jellydl</h1><p id="status">…</p>
+<label>Suche <input id="q" size="40"><button id="go">Suchen</button></label>
+<ul id="items"></ul><p id="err" class="err"></p>
+<script>
+async function get(p){const r=await fetch(p);const t=await r.text();let j;try{j=JSON.parse(t)}catch(e){}if(!r.ok)throw new Error(t||r.status);return j}
+function render(items){document.getElementById("items").innerHTML=(items||[]).map(function(i){return "<li>"+(i.downloaded?"✓":" ")+" "+i.kind+" "+i.name+" <code>"+i.id+"</code></li>"}).join("")}
+document.getElementById("go").onclick=async function(){try{document.getElementById("err").textContent="";render(await get("/api/search?term="+encodeURIComponent(document.getElementById("q").value)))}catch(e){document.getElementById("err").textContent=e.message}};
+(async function(){try{const s=await get("/api/status");document.getElementById("status").textContent="Daemon: running version="+s.version+" pid="+s.pid;render(await get("/api/libraries"))}catch(e){document.getElementById("status").textContent="Daemon nicht erreichbar";document.getElementById("err").textContent=e.message}})();
+</script></body></html>
+"""
+
+/// Replies that need no config or server: the page, ping and status. `None` means the path is
+/// handled by the JSON API in `api_reply` (or is unknown, which `api_reply` answers as 404).
+pub fn route_reply(method: str, target: str, pid: u32) -> Option<(u16, str, str)> {
+    if method != "GET" {
+        return .Some((405u16, "application/json", "{\"error\":\"method not allowed\"}"))
+    }
+    let path = path_of(target)
+    if path == "/" {
+        .Some((200u16, "text/html; charset=utf-8", INDEX))
+    } else if path == "/api/ping" {
+        .Some((200u16, "application/json", "{\"pong\":true}"))
+    } else if path == "/api/status" {
+        .Some((200u16, "application/json", "{\"status\":\"running\",\"version\":${json_escape(jellydl.daemon.VERSION)},\"pid\":$pid}"))
+    } else if path.starts_with("/api/") {
+        .None
+    } else {
+        .Some((404u16, "application/json", "{\"error\":\"not found\"}"))
+    }
+}
+
+/// The stored session fields a JSON API handler needs, or `false` when no session is stored.
+fn session_fields(dir: str) -> (bool, str, str, str, str) needs { std.sys.Fs } {
+    try {
+        let c = jellydl.store.load_config(dir.clone())?
+        (c.token.is_empty(), c.server.clone(), c.token.clone(), c.user_id.clone(), c.device_id.clone())
+    } catch {
+        _ => (true, "", "", "", "")
+    }
+}
+
+fn unauthorised() -> (u16, str, str) {
+    (401u16, "application/json", "{\"error\":\"not signed in. First run: jellydl login <server-url> <user>\"}")
+}
+
+fn bad_gateway() -> (u16, str, str) {
+    (502u16, "application/json", "{\"error\":\"the server did not answer; check the connection and the stored session\"}")
+}
+
+/// One item as JSON, marked when the ledger already has it.
+fn item_json(item: jellydl.jellyfin.Item, server: str, ledger: jellydl.core.Ledger) -> str {
+    let year = if item.year is .Some(y) { ",\"year\":$y" } else { "" }
+    "{\"id\":${json_escape(item.id.clone())},\"name\":${json_escape(item.name.clone())},\"kind\":${json_escape(item.kind.clone())}$year,\"downloaded\":${ledger.contains(server.clone(), item.id.clone())}}"
+}
+
+fn items_json(items: Vec<jellydl.jellyfin.Item>, server: str, ledger: jellydl.core.Ledger) -> (u16, str, str) {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        out.push(item_json(items[i].clone(), server.clone(), ledger))
+    }
+    out.push("]")
+    (200u16, "application/json", out)
+}
+
+/// The JSON API: everything under `/api/` that touches config, ledger, watch list or Jellyfin.
+/// GET only; non-GET and unknown paths are answered by `route_reply` before this runs.
+pub fn api_reply(method: str, target: str, dir: str, pid: u32) -> (u16, str, str) needs { std.sys.Fs, http.Client } {
+    if route_reply(method.clone(), target.clone(), pid) is .Some(r) {
+        return r
+    }
+    let path = path_of(target.clone())
+    if path == "/api/config" {
+        try {
+            let c = jellydl.store.load_config(dir.clone())?
+            return (200u16, "application/json", "{\"server\":${json_escape(c.server.clone())},\"root\":${json_escape(c.root.clone())},\"signed_in\":${!c.token.is_empty()}}")
+        } catch {
+            _ => return (500u16, "application/json", "{\"error\":\"the config could not be read\"}")
+        }
+    }
+    if path == "/api/downloaded" {
+        try {
+            return (200u16, "application/json", "{\"downloaded\":${jellydl.store.load_ledger(dir.clone())?.len()}}")
+        } catch {
+            _ => return (500u16, "application/json", "{\"error\":\"the ledger could not be read\"}")
+        }
+    }
+    if path == "/api/watched" {
+        try {
+            let ids = jellydl.store.load_watch(dir.clone())?
+            let out = "["
+            for i in 0..ids.len() {
+                if i > 0 { out.push(",") }
+                out.push(json_escape(ids[i].clone()))
+            }
+            out.push("]")
+            return (200u16, "application/json", "{\"watched\":$out}")
+        } catch {
+            _ => return (500u16, "application/json", "{\"error\":\"the watch list could not be read\"}")
+        }
+    }
+    // Everything below asks Jellyfin through the stored session.
+    let (no_session, server, token, user_id, device_id) = session_fields(dir.clone())
+    if no_session {
+        return unauthorised()
+    }
+    let session = jellydl.jellyfin.Session { base: server.clone(), token: token.clone(), user_id: user_id.clone() }
+    let ledger = try { jellydl.store.load_ledger(dir.clone())? } catch { _ => jellydl.core.Ledger.new() }
+    try {
+        if path == "/api/libraries" {
+            items_json(jellydl.jellyfin.libraries(session.clone(), device_id.clone())?.items, server.clone(), ledger)
+        } else if path == "/api/playlists" {
+            items_json(jellydl.jellyfin.playlists(session.clone(), device_id.clone())?.items, server.clone(), ledger)
+        } else if path == "/api/search" {
+            let query = if target.contains("?") { sub(target.clone(), path.len() + 1, target.len()) } else { "" }
+            let term = query_param(query, "term")
+            if term == "" {
+                (400u16, "application/json", "{\"error\":\"missing query parameter: term\"}")
+            } else {
+                items_json(jellydl.jellyfin.children(session.clone(), device_id.clone(), "", "Movie,Series,Episode,Audio,MusicAlbum", term)?.items, server.clone(), ledger)
+            }
+        } else if path.starts_with("/api/item/") {
+            let item = jellydl.jellyfin.item(session.clone(), device_id.clone(), sub(path.clone(), 10, path.len()))?
+            (200u16, "application/json", item_json(item, server.clone(), ledger))
+        } else if path.starts_with("/api/playlist/") {
+            items_json(jellydl.jellyfin.playlist_items(session.clone(), device_id.clone(), sub(path.clone(), 14, path.len()))?.items, server.clone(), ledger)
+        } else {
+            (404u16, "application/json", "{\"error\":\"not found\"}")
+        }
+    } catch {
+        _ => bad_gateway()
+    }
+}
+
+fn reason(status: u16) -> str {
+    if status == 200u16 { "OK" } else if status == 400u16 { "Bad Request" } else if status == 401u16 { "Unauthorized" } else if status == 404u16 { "Not Found" } else if status == 405u16 { "Method Not Allowed" } else if status == 502u16 { "Bad Gateway" } else { "Internal Server Error" }
+}
+
+/// Answers one HTTP connection and closes it. A broken request ends only its own connection.
+fn serve_http_one(move client: std.os.Fd, dir: str, pid: u32) needs { std.sys.Net, std.sys.Fs, http.Client } {
+    defer std.sys.Net.close_quiet(move client)
+    let rx = std.bytes.Bytes.with_capacity(8192)
+    let _ = try { std.sys.Net.recv_upto(client, mut rx, 8192)? } catch { _ => return () }
+    let request = try { rx.to_str()? } catch { _ => return () }
+    let first = if request.lines().is_empty() { "" } else { request.lines()[0] }
+    let parts = first.split(" ")
+    if parts.len() < 2 {
+        return ()
+    }
+    let (status, content_type, body) = api_reply(parts[0].clone(), parts[1].clone(), dir, pid)
+    let head = "HTTP/1.1 $status ${reason(status)}\r\nContent-Type: $content_type\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n"
+    let _ = try { std.sys.Net.send(client, "$head$body")? } catch { _ => () }
+}
+
+/// Serves the HTTP adapter on loopback until `stop` is set (by the socket loop on `shutdown`).
+/// Runs on the calling thread, which owns the HTTP client; it polls the listener with a short
+/// sleep instead of blocking in `accept`, so the flag is honoured promptly.
+pub fn serve_http(dir: str, port: u16, stop: std.sync.Shared<std.sync.Atomic<bool>>) needs { std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } fails { std.os.Errno } {
+    let listener = std.os.tcp_listen(http.LOOPBACK, port, 8)?
+    // The accept below must actually be non-blocking, or the stop flag is never re-checked.
+    let _ = try { std.os.fcntl_nonblocking(listener.borrow().raw_fd(), true)? } catch { std.os.Errno { .. } => () }
+    defer std.sys.Net.close_quiet(move listener)
+    loop {
+        if stop.with({ a => std.sync.Atomic.load(a, .Acquire) }) { break }
+        try {
+            let client = std.os.accept_nonblocking(listener)?
+            serve_http_one(move client, dir.clone(), std.os.current_pid())
+        } catch {
+            std.os.Errno { .. } => std.time.sleep(std.time.millis(100))
+        }
+    }
+}
