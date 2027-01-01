@@ -13,9 +13,10 @@ pub fn logo_rows() -> Vec<str> {
     rows
 }
 
-/// Colour of a logo row: a gradient from bright cyan at the top to deep blue at the bottom (256-colour codes).
+/// Colour of a logo row: the yedoma labs primary in its dark-theme tone, shading from light to deep
+/// (true colour, Nordlicht tokens: primary #8fcbd3 down to #4e8692).
 pub fn row_color(r: u64) -> str {
-    if r == 0 { "38;5;51" } else if r == 1 { "38;5;45" } else if r == 2 { "38;5;39" } else if r == 3 { "38;5;33" } else { "38;5;27" }
+    if r == 0 { "38;2;143;203;211" } else if r == 1 { "38;2;126;188;197" } else if r == 2 { "38;2;110;170;180" } else if r == 3 { "38;2;94;152;163" } else { "38;2;78;134;146" }
 }
 
 /// The logo with the version and the project address next to it, for --help, --version and messages.
@@ -23,10 +24,10 @@ pub fn banner() -> str needs { std.sys.Env } {
     let rows = logo_rows()
     let info: Vec<str> = []
     info.push("")
-    info.push("  ${paint("1;38;5;220", "jellydl ${jellydl.VERSION}")}")
-    info.push("  ${paint("4;38;5;117", "https://github.com/yedoma-labs/jellydl")}")
+    info.push("  ${paint("1;38;2;246;240;229", "jellydl ${jellydl.VERSION}")}")
+    info.push("  ${paint("4;38;2;143;203;211", "https://github.com/yedoma-labs/jellydl")}")
     info.push("")
-    info.push("  ${paint("2;37", "download Jellyfin media, resumable and never twice")}")
+    info.push("  ${paint("38;2;179;171;152", "download Jellyfin media, resumable and never twice")}")
     let out = ""
     for r in 0..rows.len() {
         let side = if r < info.len() { info[r].clone() } else { "" }
@@ -56,7 +57,7 @@ pub fn logo_frame(rows: Vec<str>, frame: u64, frames: u64, seed: u64) -> str nee
             noise = next_noise(noise)
             glyphs = if noise % 3 == 0 { "$glyphs#" } else if noise % 3 == 1 { "$glyphs+" } else { "$glyphs." }
         }
-        let rest = if glyphs.len() > 0 { paint("38;5;240", glyphs) } else { "" }
+        let rest = if glyphs.len() > 0 { paint("38;2;133;128;113", glyphs) } else { "" }
         out = "$out$fixed$rest\n"
     }
     out

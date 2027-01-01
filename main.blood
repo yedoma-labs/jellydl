@@ -216,7 +216,7 @@ fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs 
 
 /// Prints one line on stderr and ends with exit status 1.
 fn report(msg: str) -> u8 needs { std.sys.Stdio, std.sys.Env } {
-    std.sys.Stdio.eprintln("${jellydl.cli.paint("31", "jellydl:")} $msg")
+    std.sys.Stdio.eprintln("${jellydl.cli.paint("1;38;2;143;203;211", "jellydl:")} $msg")
     1
 }
 
