@@ -25,6 +25,24 @@ pub struct Item {
     pub container: Option<str>,
     @std.Json(rename: "CollectionType", omit_empty: true)
     pub collection_type: Option<str>,
+    @std.Json(rename: "MediaSources", omit_empty: true)
+    pub media: Option<Vec<MediaSize>>,
+    /// When the server added the item (ISO 8601, so plain text comparison sorts by date).
+    @std.Json(rename: "DateCreated", omit_empty: true)
+    pub added: Option<str>,
+    /// The series an episode belongs to (its Jellyfin ID).
+    @std.Json(rename: "SeriesId", omit_empty: true)
+    pub series_id: Option<str>,
+    /// Local only: the playlist this entry is listed under in the catalog (its Jellyfin ID).
+    @std.Json(rename: "Group", omit_empty: true)
+    pub group: Option<str>,
+}
+
+/// The file size of one media source (requested with `Fields=MediaSources`).
+@derive(std.Json)
+pub struct MediaSize {
+    @std.Json(rename: "Size", omit_empty: true)
+    pub size: Option<u64>,
 }
 
 @derive(std.Json)

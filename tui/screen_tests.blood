@@ -1,7 +1,7 @@
 namespace jellydl.tui
 
 fn item(id: str, name: str) -> jellydl.jellyfin.Item {
-    jellydl.jellyfin.Item { id: id.clone(), name: name.clone(), kind: "Movie", year: Option.Some(2020), series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.Some("mkv"), collection_type: Option.None }
+    jellydl.jellyfin.Item { id: id.clone(), name: name.clone(), kind: "Movie", year: Option.Some(2020), series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.Some("mkv"), collection_type: Option.None, media: Option.None, added: Option.None, series_id: Option.None, group: Option.None }
 }
 
 test "the screen lists the items and counts marks" {
@@ -19,4 +19,41 @@ test "the status line shows progress while a batch runs" {
     s.got = 50
     s.want = 200
     assert status_line(s.clone()).contains("25%")
+}
+
+test "sizes and remaining time read well" {
+    assert fmt_bytes(512) == "512 B"
+    assert fmt_bytes(4096) == "4 KiB"
+    assert fmt_bytes(12582912) == "12.0 MiB"
+    assert pad2(5) == "05"
+    let s = State.new([item("a", "Nimbus Quarry")], [false])
+    assert fmt_eta(s.clone()) == "–"
+    s.items[0].media = Option.Some([jellydl.jellyfin.MediaSize { size: Option.Some(10485760) }])
+    s.marked[0] = true
+    s.speed = 1048576
+    assert fmt_eta(s.clone()) == "0:10"
+}
+
+test "tab completion shares the longest common prefix" {
+    assert common_prefix(["/search", "/sort"]) == "/s"
+    assert common_prefix(["/playlists"]) == "/playlists"
+    assert slash_commands().len() == 6
+}
+
+test "suggestions follow the typed command name" {
+    assert suggestions("/s") == ["/search", "/sort"]
+    assert suggestions("/").len() == 6
+    assert suggestions("/search text").len() == 0
+    assert suggestions("hello").len() == 0
+}
+
+test "a file marked during a run counts in the total at once" {
+    let s = State.new([item("a", "First"), item("b", "Second")], [true, false])
+    s.items[0].media = Option.Some([jellydl.jellyfin.MediaSize { size: Option.Some(100) }])
+    s.items[1].media = Option.Some([jellydl.jellyfin.MediaSize { size: Option.Some(50) }])
+    s.batch_done = 100
+    s.marked[1] = true
+    s.running = true
+    assert State.batch_total_now(s.clone()) == 150
+    assert capped(250) == 100
 }

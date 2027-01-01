@@ -1,7 +1,7 @@
 namespace jellydl.tui
 
 fn movie(id: str, name: str) -> jellydl.jellyfin.Item {
-    jellydl.jellyfin.Item { id: id.clone(), name: name.clone(), kind: "Movie", year: Option.Some(2020), series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.Some("mkv"), collection_type: Option.None }
+    jellydl.jellyfin.Item { id: id.clone(), name: name.clone(), kind: "Movie", year: Option.Some(2020), series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.Some("mkv"), collection_type: Option.None, media: Option.None, added: Option.None, series_id: Option.None, group: Option.None }
 }
 
 test "cursor stays inside the list" {
@@ -14,19 +14,72 @@ test "cursor stays inside the list" {
 
 test "downloaded items cannot be marked and are not counted" {
     let s = State.new([movie("a", "One"), movie("b", "Two")], [true, false])
-    assert !State.toggle(mut s)
+    assert State.toggle(mut s) is .None
     assert !s.marked[0]
     State.move_cursor(mut s, 1)
-    assert State.toggle(mut s)
+    assert State.toggle(mut s) is .Some(1)
     assert s.marked[1]
     assert State.chosen_count(s.clone()) == 1
+}
+
+test "the filter narrows the visible rows and the cursor follows them" {
+    let s = State.new([movie("a", "Nimbus Quarry"), movie("b", "Velvet Meridian"), movie("c", "Lantern Nimbus")], [false, false, false])
+    s.query = "nimbus"
+    assert State.visible(s.clone()) == [0, 2]
+    s.query = "NIMBUS"
+    assert State.visible(s.clone()) == [0, 2]
+    State.move_cursor(mut s, 1)
+    assert State.toggle(mut s) is .Some(2)
+    assert s.marked[2]
+}
+
+test "typed commands set the filter and quit" {
+    let s = State.new([movie("a", "One")], [false])
+    assert run_command(mut s, "/search velvet") is tui.Action.Redraw
+    assert s.query == "velvet"
+    assert run_command(mut s, "/clear") is tui.Action.Redraw
+    assert s.query == ""
+    assert run_command(mut s, "/nope") is tui.Action.Redraw
+    assert std.text.contains(s.notice.clone(), "unknown command")
+    assert run_command(mut s, "/quit") is tui.Action.Redraw
+    assert s.confirm
+}
+
+test "sorting by year puts the newest first" {
+    let older = movie("a", "Old")
+    older.year = Option.Some(1999)
+    let newer = movie("b", "New")
+    newer.year = Option.Some(2024)
+    let s = State.new([older, newer], [false, false])
+    assert State.visible(s.clone()) == [0, 1]
+    s.sort = 2
+    assert State.visible(s.clone()) == [1, 0]
+}
+
+test "the default sort lists the most recently added first" {
+    let older = movie("a", "Zulu")
+    older.added = Option.Some("2024-01-02T10:00:00.0000000Z")
+    let newer = movie("b", "Alpha")
+    newer.added = Option.Some("2026-03-04T08:00:00.0000000Z")
+    let s = State.new([older, newer], [false, false])
+    assert s.sort == 0
+    assert State.visible(s.clone()) == [1, 0]
+    s.sort = 1
+    assert State.visible(s.clone()) == [1, 0]
+    s.sort = 3
+    assert State.visible(s.clone()) == [0, 1]
+}
+
+test "drop_last removes one byte" {
+    assert drop_last("/sea") == "/se"
+    assert drop_last("") == ""
 }
 
 test "row text shows the mark and the year" {
     let s = State.new([movie("a", "One")], [false])
     s.marked[0] = true
     assert row_text(s.clone(), 0).contains("●")
-    assert row_text(s.clone(), 0).contains("One  (2020)")
+    assert row_text(s.clone(), 0).contains("(2020)")
 }
 
 test "a finished report marks the item as done" {
@@ -41,8 +94,49 @@ test "a finished report marks the item as done" {
 test "a failed report clears the mark and counts the failure" {
     let s = State.new([movie("a", "One")], [false])
     s.marked[0] = true
-    State.apply(mut s, Msg.Failed { index: 0 })
+    State.apply(mut s, Msg.Failed { index: 0, reason: 6 })
     assert !s.done[0]
     assert !s.marked[0]
     assert s.failed == 1
+}
+
+test "playlist entries are listed under their playlist while it is open" {
+    let p = movie("pl", "Abend")
+    p.kind = "Playlist"
+    let c = movie("m", "Film")
+    c.group = Option.Some("pl")
+    let s = State.new([p, c, movie("x", "Other")], [false, false, false])
+    assert State.visible(s).len() == 2
+    s.open[0] = true
+    assert State.visible(s).len() == 3
+}
+
+test "the file being downloaded cannot lose its mark, queued files can" {
+    let s = State.new([movie("a", "One"), movie("b", "Two")], [false, false])
+    s.marked[0] = true
+    s.marked[1] = true
+    s.running = true
+    s.current = 0
+    assert State.toggle(mut s) is .None
+    assert s.marked[0]
+    State.move_cursor(mut s, 1)
+    assert State.toggle(mut s) is .Some(_)
+    assert !s.marked[1]
+    s.running = false
+    State.move_cursor(mut s, -1)
+    assert State.toggle(mut s) is .Some(_)
+    assert !s.marked[0]
+}
+
+test "entries under an open playlist show a tree branch, the last one an end" {
+    let p = movie("pl", "Abend")
+    p.kind = "Playlist"
+    let c1 = movie("m1", "Eins")
+    c1.group = Option.Some("pl")
+    let c2 = movie("m2", "Zwei")
+    c2.group = Option.Some("pl")
+    let s = State.new([p, c1, c2], [false, false, false])
+    s.open[0] = true
+    assert row_text(s.clone(), 1).starts_with("├ ")
+    assert row_text(s.clone(), 2).starts_with("└ ")
 }

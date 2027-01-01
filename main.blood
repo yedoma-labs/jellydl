@@ -9,6 +9,8 @@ Commands:
   libs                              list libraries
   search <term>                     search movies, series, albums and tracks
   get <id>...                       download items or whole containers
+  playlists                         list playlists
+  playlist <id>...                  download the files of playlists
   watch <id>...                     queue a container for 'sync'
   unwatch <id>...                   remove a container from the sync queue
   sync                              download new files of queued containers
@@ -17,34 +19,76 @@ Commands:
 "
 }
 
+/// Reads the password from the terminal without echo. Without a terminal, such as a pipe, it reads a line from stdin.
+fn read_password() -> str needs { std.sys.Stdio, std.sys.Tty } fails { std.sys.IoError, std.Malformed } {
+    try {
+        let bytes = std.sys.Tty.prompt_no_echo("Password: ", 1024)?
+        bytes.to_str()?.trim()
+    } catch {
+        _ => std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?.trim()
+    }
+}
+
+/// Prints one debug line on stderr when JELLYDL_DEBUG is set. Never prints passwords or tokens.
+fn trace(msg: str) needs { std.sys.Env, std.sys.Stdio } {
+    if std.sys.Env.var("JELLYDL_DEBUG") is .Some(flag) {
+        if flag != "" && flag != "0" {
+            std.sys.Stdio.eprintln("debug: $msg")
+        }
+    }
+}
+
 /// Runs one command. The caller provides the network stack, the client policy and the services.
-fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client, http.HostLookup, http.Tls, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, std.json.Bad, jellydl.cli.AppError, jellydl.download.DownloadError } {
+fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty, std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client, http.HostLookup, http.Tls, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, std.json.Bad, jellydl.cli.AppError, jellydl.download.DownloadError } {
     // No command opens the full-screen browser.
     let cmd = if args.len() == 0 { "tui" } else { args[0].clone() }
     let rest: Vec<str> = if args.len() == 0 { Vec.new<str>() } else { args.slice(1, args.len()) }
     if cmd == "tui" {
+        trace("command: tui, config dir $dir")
         let ctx = jellydl.cli.load_ctx(dir.clone())?
+        trace("config loaded: server ${ctx.config.server}")
+        trace("requesting libraries and items from the server")
         let items = jellydl.cli.catalog(ctx.clone())?
+        trace("catalog received: ${items.len()} items")
         let ledger = jellydl.store.load_ledger(dir.clone())?
+        trace("ledger loaded")
         let done: Vec<bool> = []
         for item in items.clone() {
             done.push(ledger.contains(ctx.config.server.clone(), item.id.clone()))
         }
+        trace("starting the terminal browser")
         jellydl.cli.browse(ctx, items, done)?
+        trace("terminal browser closed")
         return ()
     }
     if cmd == "login" {
         if rest.len() < 2 {
             fail .Usage { text: "login <server-url> <user>" }
         }
-        let password = std.sys.Env.var("JELLYDL_PASSWORD") ?? std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?.trim()
+        trace("command: login, server ${rest[0]}, user ${rest[1]}")
+        let password = if std.sys.Env.var("JELLYDL_PASSWORD") is .Some(p) { p } else { read_password()? }
+        trace("password received, sending sign-in request")
         jellydl.cli.login(dir.clone(), rest[0].clone(), rest[1].clone(), home.clone(), password)?
+        trace("sign-in accepted, token saved")
         return ()
     }
     let ctx = jellydl.cli.load_ctx(dir.clone())?
     if cmd == "libs" {
         for item in jellydl.jellyfin.libraries(ctx.session.clone(), ctx.config.device_id.clone())?.items {
             jellydl.cli.say("${item.name}  (${item.collection_type ?? "mixed"})  ${item.id}")?
+        }
+    } else if cmd == "playlists" {
+        for item in jellydl.jellyfin.playlists(ctx.session.clone(), ctx.config.device_id.clone())?.items {
+            jellydl.cli.say("${item.name}  ${item.id}")?
+        }
+    } else if cmd == "playlist" {
+        if rest.is_empty() {
+            fail .Usage { text: "playlist <id>..." }
+        }
+        for id in rest {
+            for file in jellydl.cli.expand_playlist(ctx.clone(), id.clone())? {
+                jellydl.cli.download_one(ctx.clone(), file, false)?
+            }
         }
     } else if cmd == "search" {
         if rest.is_empty() {
@@ -79,7 +123,13 @@ fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs 
         jellydl.store.save_watch(dir.clone(), kept)?
     } else if cmd == "sync" {
         for w in jellydl.store.load_watch(dir.clone())? {
-            for file in jellydl.cli.expand(ctx.clone(), w)? {
+            // Entries with the playlist: prefix come from the TUI; the rest are containers.
+            let files = if w.starts_with("playlist:") {
+                jellydl.cli.expand_playlist(ctx.clone(), w.replace("playlist:", ""))?
+            } else {
+                jellydl.cli.expand(ctx.clone(), w.clone())?
+            }
+            for file in files {
                 jellydl.cli.download_one(ctx.clone(), file, false)?
             }
         }
@@ -101,13 +151,13 @@ fn run(args: Vec<str>, home: str, dir: str, stored: jellydl.store.Config) needs 
 }
 
 /// Prints one line on stderr and ends with exit status 1.
-fn report(msg: str) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("jellydl: $msg")
+fn report(msg: str) -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    std.sys.Stdio.eprintln("${jellydl.cli.paint("31", "jellydl:")} $msg")
     1
 }
 
 /// Turns every failure into one readable line. Technical detail stays out of it.
-pub fn main() -> u8 needs { std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
     provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys } {
         try {
             let args = std.os.args()
@@ -129,6 +179,9 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
             jellydl.download.DownloadError.Status { code } => report("the server answered with HTTP $code; the file cannot be downloaded this way"),
             jellydl.download.DownloadError.BadRange { have } => report("the server does not continue at byte $have; the download starts over"),
             jellydl.download.DownloadError.Short { got, want } => report("connection lost after $got of $want bytes. Run again to resume"),
+            http.ClientError.Response { kind: http.ResponseError.Decode { detail }, .. } => report("the server's answer does not match what jellydl expects: $detail"),
+            http.ClientError.Response { kind: http.ResponseError.Malformed { detail }, .. } => report("the server's answer is malformed: $detail"),
+            http.ClientError.Response { kind: http.ResponseError.BodyTooLarge { seen, max }, .. } => report("the server's answer is too large ($seen bytes, limit $max)"),
             http.ClientError.Response { status, .. } => report("the server answered with HTTP $status"),
             http.ClientError.Request { url, .. } => report("no connection to $url. Check the server address and your network"),
             std.Malformed { .. } => report("unexpected answer from the server or a damaged local file"),

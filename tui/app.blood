@@ -4,13 +4,17 @@ namespace jellydl.tui
 @derive(Copy) pub enum Command {
     Toggle { index: u64 },
     Start,
+    /// Stops the running file; the partial file stays and the rest of the batch continues.
+    Cancel,
+    /// Adds or removes a playlist from the sync list.
+    Watch { index: u64 },
 }
 
 /// What the worker reports back to the screen.
 @derive(Copy) pub enum Msg {
-    Progress { index: u64, done: u64, total: u64 },
+    Progress { index: u64, done: u64, total: u64, at: i64 },
     Finished { index: u64 },
-    Failed { index: u64 },
+    Failed { index: u64, reason: u64 },
     Idle,
 }
 
@@ -27,19 +31,240 @@ pub struct State {
     pub want: u64,
     pub finished: u64,
     pub failed: u64,
+    /// Filter from `/search`; empty shows every item.
+    pub query: str,
+    /// The command line while it is being typed (starts with "/").
+    pub input: str,
+    pub typing: bool,
+    /// Last message for the user, such as an unknown command.
+    pub notice: str,
+    /// 0 = browse list, 1 = downloads page. Tab switches between them.
+    pub page: u64,
+    /// One line per finished or failed file in this session, oldest first.
+    pub log: Vec<str>,
+    /// True while the "quit? y/n" question is open.
+    pub confirm: bool,
+    /// Speed of the running file in bytes per second, from the last two progress reports of that file.
+    pub speed: u64,
+    pub prev_at: i64,
+    pub prev_got: u64,
+    pub prev_index: u64,
+    /// Total bytes of the batch that was started, and how many of those are finished.
+    pub batch_total: u64,
+    pub batch_done: u64,
+    /// True while the "download N items? y/n" question is open.
+    pub ask_start: bool,
+    /// Indices of the items that failed in the last batch; `r` on the downloads page marks them again.
+    pub retry: Vec<u64>,
+    /// Server address shown in the header.
+    pub server: str,
+    /// Download folder as configured; the settings page can change it (applies on the next start).
+    pub root: str,
+    /// True while the settings page edits the download folder (uses the input line).
+    pub editing: bool,
+    /// 0 = list order, 1 = newest year first. `o` switches.
+    pub sort: u64,
+    /// Playlists that are in the sync list (`w` toggles them).
+    pub watched: Vec<bool>,
+    /// Index of the item shown on the details page (page 4).
+    pub detail: u64,
+    /// The highlighted command suggestion while a command name is typed.
+    pub suggest: u64,
+    /// Per item: whether a series header is expanded. Only series headers use it.
+    pub open: Vec<bool>,
+    /// Per item: the index of the series header an episode belongs to, or -1.
+    pub parent: Vec<i64>,
+    /// Per item: the index of the playlist header an entry is listed under, or -1.
+    pub under: Vec<i64>,
+}
+
+/// Bytes of all marked items that are not downloaded yet.
+pub fn State.planned_size(s: State) -> u64 {
+    let total: u64 = 0
+    for i in 0..s.items.len() {
+        if s.marked[i] && !s.done[i] {
+            total = total + item_size(s.items[i].clone())
+        }
+    }
+    total
+}
+
+/// Text for a failure reason code from the worker (see the worker for the codes).
+pub fn reason_text(reason: u64) -> str {
+    if reason == 1 {
+        "cancelled, the partial file is kept"
+    } else if reason == 3 {
+        "the server does not continue the file"
+    } else if reason == 4 {
+        "connection lost mid-file"
+    } else if reason == 5 {
+        "no connection to the server"
+    } else if reason >= 100 {
+        "the server answered HTTP ${reason - 100}"
+    } else {
+        "failed"
+    }
+}
+
+/// File size of an item in bytes, 0 when the server did not report it.
+pub fn item_size(it: jellydl.jellyfin.Item) -> u64 {
+    if it.media is .Some(list) {
+        if list.len() > 0 { list[0].size ?? 0 } else { 0 }
+    } else {
+        0
+    }
+}
+
+/// The bytes of the whole queue: what is finished plus the size of every marked file not yet finished.
+/// Marks added during a run count at once, so the total never lags behind the bytes done.
+pub fn State.batch_total_now(s: view State) -> u64 {
+    let total = s.batch_done
+    for i in 0..s.items.len() {
+        if s.marked[i] && !s.done[i] {
+            total = total + item_size(s.items[i].clone())
+        }
+    }
+    total
+}
+
+/// Starts the size and speed bookkeeping for the marked, not yet downloaded items.
+pub fn State.begin_batch(mut s: State) {
+    let total: u64 = 0
+    for i in 0..s.items.len() {
+        if s.marked[i] && !s.done[i] {
+            total = total + item_size(s.items[i].clone())
+        }
+    }
+    s.batch_total = total
+    s.batch_done = 0
+    s.speed = 0
+    s.prev_at = 0
+    s.retry = []
 }
 
 pub fn State.new(move items: Vec<jellydl.jellyfin.Item>, move done: Vec<bool>) -> State {
     let marked: Vec<bool> = []
-    for _ in 0..items.len() {
+    let watched: Vec<bool> = []
+    let open: Vec<bool> = []
+    let parent: Vec<i64> = []
+    let under: Vec<i64> = []
+    for i in 0..items.len() {
         marked.push(false)
+        watched.push(false)
+        open.push(false)
+        parent.push(-1)
+        under.push(-1)
+        // A playlist entry is listed under the playlist header with the ID in its group.
+        if items[i].group is .Some(gid) {
+            for j in 0..items.len() {
+                if items[j].kind == "Playlist" && items[j].id == gid {
+                    under[i] = j.to_i64()
+                }
+            }
+        }
+        // An episode belongs to the series header with the same series ID.
+        if items[i].kind == "Episode" {
+            if items[i].series_id is .Some(sid) {
+                for j in 0..items.len() {
+                    if items[j].kind == "Series" && items[j].id == sid {
+                        parent[i] = j.to_i64()
+                    }
+                }
+            }
+        }
     }
-    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0 }
+    State { items: items, marked: marked, done: done, cursor: 0, running: false, current: 0, got: 0, want: 0, finished: 0, failed: 0, query: "", input: "", typing: false, notice: "", page: 0, log: [], confirm: false, speed: 0, prev_at: 0, prev_got: 0, prev_index: 0, batch_total: 0, batch_done: 0, ask_start: false, retry: [], server: "", root: "", editing: false, sort: 0, watched: watched, detail: 0, suggest: 0, open: open, parent: parent, under: under }
 }
 
-/// Moves the cursor by `delta`, staying inside the list.
+/// ASCII lowercase. Other bytes are kept as they are.
+pub fn lower_ascii(s: str) -> str {
+    // The standard library lowers ASCII letters only and leaves other bytes untouched.
+    std.text.ascii_lower_str(s)
+}
+
+/// Indices of the items that match the current filter, in list order. The cursor moves over these.
+/// Without a filter, episodes are listed under their series header, and only while the header is open.
+/// With a filter the list is flat: every matching item, episodes included.
+pub fn State.visible(s: view State) -> Vec<u64> {
+    let q = lower_ascii(s.query.clone())
+    let grouped = q.is_empty()
+    let top: Vec<u64> = []
+    for i in 0..s.items.len() {
+        let matches = q.is_empty() || std.text.contains(lower_ascii(s.items[i].name.clone()), q.clone())
+        if matches && (!grouped || (s.parent[i] < 0 && s.under[i] < 0)) {
+            top.push(i)
+        }
+    }
+    let out: Vec<u64> = []
+    for t in sorted_by_mode(s, move top) {
+        out.push(t)
+        if grouped && State.is_header(s, t) && s.open[t] {
+            let kids = State.children_of(s, t)
+            for k in sorted_by_mode(s, move kids) {
+                out.push(k)
+            }
+        }
+    }
+    out
+}
+
+/// The given items in the current sort mode. The stable sort keeps the list order of equal keys;
+/// the name mode ascends, the other modes descend. Server order (mode 3) is kept as it is.
+pub fn sorted_by_mode(s: view State, move list: Vec<u64>) -> Vec<u64> {
+    let out = move list
+    if s.sort != 3 {
+        // One key per item, computed once.
+        let mode = s.sort
+        let keys: Vec<str> = []
+        for i in 0..s.items.len() {
+            keys.push(sort_key(mode, s.items[i].clone()))
+        }
+        out.sort_by(|a: u64, b: u64| -> std.Ordering {
+            if mode == 1 {
+                std.Ord.cmp(keys[a], keys[b])
+            } else {
+                std.Ord.cmp(keys[b], keys[a])
+            }
+        })
+    }
+    out
+}
+
+/// The text a mode sorts by, for one item: the date added, the lowercase name, or the
+/// zero-padded year. Comparing these texts in the mode's direction gives the order.
+pub fn sort_key(mode: u64, it: jellydl.jellyfin.Item) -> str {
+    if mode == 0 {
+        it.added.clone() ?? ""
+    } else if mode == 1 {
+        lower_ascii(it.name.clone())
+    } else {
+        let digits = "${it.year.clone() ?? 0}"
+        let padded = digits.clone()
+        for _ in digits.len()..6 {
+            padded = "0$padded"
+        }
+        padded
+    }
+}
+
+/// Sort modes: 0 recently added (newest first, the default), 1 name, 2 year (newest first),
+/// 3 the server's order.
+pub fn sort_name(mode: u64) -> str {
+    if mode == 0 {
+        "recently added first"
+    } else if mode == 1 {
+        "by name"
+    } else if mode == 2 {
+        "by year, newest first"
+    } else {
+        "server order"
+    }
+}
+
+
+/// Moves the cursor by `delta`, staying inside the visible list.
 pub fn State.move_cursor(mut s: State, delta: i64) {
-    let n = s.items.len()
+    let n = State.visible(s).len()
     if n == 0 {
         s.cursor = 0
         return ()
@@ -47,13 +272,17 @@ pub fn State.move_cursor(mut s: State, delta: i64) {
     s.cursor = std.num.clamp(s.cursor.to_i64() + delta, 0, n.to_i64() - 1).to_u64()
 }
 
-/// Toggles the mark on the row under the cursor. Downloaded rows and rows in progress stay as they are.
-pub fn State.toggle(mut s: State) -> bool {
-    if s.items.len() == 0 { return false }
-    let i = s.cursor
-    if s.done[i] || s.running { return false }
+/// Toggles the mark on the row under the cursor and returns that item's index. Downloaded rows
+/// and rows in progress stay as they are.
+pub fn State.toggle(mut s: State) -> Option<u64> {
+    let vis = State.visible(s)
+    if vis.len() == 0 { return Option<u64>.None }
+    let i = vis[s.cursor]
+    if s.done[i] { return Option<u64>.None }
+    // The file being downloaded right now keeps its mark; queued files can still be unmarked.
+    if s.running && s.marked[i] && s.current == i { return Option<u64>.None }
     s.marked[i] = !s.marked[i]
-    true
+    Option<u64>.Some(i)
 }
 
 /// Number of marked rows that are not downloaded yet.
@@ -68,11 +297,87 @@ pub fn State.chosen_count(s: State) -> u64 {
 }
 
 /// Short line for one item: mark, state, kind, name and year or album.
-pub fn row_text(s: State, i: u64) -> str {
+pub fn row_text(s: view State, i: u64) -> str {
     let mark = if s.done[i] { "✓" } else if s.marked[i] { "●" } else { " " }
     let it = s.items[i].clone()
+    // Every row has the same two-column lead, so the kind, name and size columns line up.
+    // The lead shows the tree: an arrow on a header, a branch under it, nothing on a top-level row.
+    if State.is_header(s, i) {
+        let kids = State.children_of(s, i)
+        let done_n: u64 = 0
+        // A header shows a mark when every entry under it is marked (or done); the header itself is never marked.
+        let all_in = kids.len() > 0
+        for k in kids.clone() {
+            if s.done[k] {
+                done_n = done_n + 1
+            } else if !s.marked[k] {
+                all_in = false
+            }
+        }
+        let hmark = if all_in { "●" } else { " " }
+        let label = if it.kind == "Series" { "episodes" } else { "items" }
+        // The size of everything under the header, summed.
+        let total: u64 = 0
+        for k in kids.clone() {
+            total = total + item_size(s.items[k].clone())
+        }
+        let arrow = if s.open[i] { "▾" } else { "▸" }
+        // A series shows no count: its year is not known from the catalog, so it gets no bracket either.
+        let status = if it.kind == "Series" { "" } else { "  ($kids.len() $label, $done_n done)" }
+        return "$arrow $hmark ${pad_to(it.kind.clone(), 8)}${pad_to(it.name.clone(), NAME_WIDTH)}${pad_left(fmt_bytes(total), 10)}$status"
+    }
+    // Inside a header the lead is a tree branch: ├ for the rows in between, └ for the last one in the shown order.
+    let h = if s.parent[i] >= 0 { s.parent[i] } else { s.under[i] }
+    let lead = if h >= 0 {
+        let shown = sorted_by_mode(s, State.children_of(s, h.to_u64()))
+        if shown[shown.len() - 1] == i { "└ " } else { "├ " }
+    } else {
+        "  "
+    }
+    let size = item_size(it.clone())
+    let size_text = if size > 0 { fmt_bytes(size) } else { "" }
     let extra = if it.kind == "Audio" { it.album.clone() ?? "" } else if it.kind == "Episode" { it.series.clone() ?? "" } else { year_text(it.year.clone()) }
-    "$mark  ${it.kind}  ${it.name}  $extra"
+    let sync = if s.watched[i] { "  [sync]" } else { "" }
+    "$lead$mark ${pad_to(it.kind.clone(), 8)}${pad_to(it.name.clone(), NAME_WIDTH)}${pad_left(size_text, 10)}  $extra$sync"
+}
+
+/// Width of the name column in the list, in characters.
+pub const NAME_WIDTH: u64 = 40
+
+/// The text padded with spaces on the right to `width` characters (longer text is left as it is).
+pub fn pad_to(s: str, width: u64) -> str {
+    let out = s.clone()
+    let n = std.text.char_count(s)
+    for _ in n..width {
+        out = "$out "
+    }
+    out
+}
+
+/// The text padded with spaces on the left to `width` characters, so it sits at the right edge.
+pub fn pad_left(s: str, width: u64) -> str {
+    let out = s.clone()
+    let n = std.text.char_count(s)
+    for _ in n..width {
+        out = " $out"
+    }
+    out
+}
+
+/// A series or a playlist: a row that lists other rows under it.
+pub fn State.is_header(s: view State, i: u64) -> bool {
+    s.items[i].kind == "Series" || s.items[i].kind == "Playlist"
+}
+
+/// The rows listed under the header `h`, in item order: a series' episodes or a playlist's entries.
+pub fn State.children_of(s: view State, h: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.items.len() {
+        if s.parent[i] == h.to_i64() || s.under[i] == h.to_i64() {
+            out.push(i)
+        }
+    }
+    out
 }
 
 /// "(2020)" when the year is known, "" otherwise.
@@ -93,7 +398,19 @@ pub fn count_true(flags: Vec<bool>) -> u64 {
 
 /// Applies one worker report to the state.
 pub fn State.apply(mut s: State, msg: Msg) {
-    if msg is .Progress { index, done, total } {
+    if msg is .Progress { index, done, total, at } {
+        // The speed is sampled once per second and smoothed, so the display does not jump
+        // with every network chunk.
+        if index != s.prev_index || s.prev_at == 0 {
+            s.prev_index = index
+            s.prev_at = at
+            s.prev_got = done
+        } else if at - s.prev_at >= 1000000000 && done >= s.prev_got {
+            let sample = (done - s.prev_got) * 1000000000 / (at - s.prev_at).to_u64()
+            s.speed = if s.speed == 0 { sample } else { (s.speed * 7 + sample * 3) / 10 }
+            s.prev_at = at
+            s.prev_got = done
+        }
         s.current = index
         s.got = done
         s.want = total
@@ -101,9 +418,14 @@ pub fn State.apply(mut s: State, msg: Msg) {
         s.done[index] = true
         s.marked[index] = false
         s.finished = s.finished + 1
-    } else if msg is .Failed { index } {
+        s.batch_done = s.batch_done + item_size(s.items[index].clone())
+        s.prev_at = 0
+        s.log.push("✓ ${s.items[index].name}")
+    } else if msg is .Failed { index, reason } {
         s.marked[index] = false
         s.failed = s.failed + 1
+        s.retry.push(index)
+        s.log.push("✗ ${s.items[index].name}: ${reason_text(reason)}")
     } else {
         s.running = false
     }
