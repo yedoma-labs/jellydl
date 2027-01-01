@@ -146,10 +146,38 @@ pub fn catalog(ctx: Ctx) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fai
         let total: u64 = 0
         for f in jellydl.cli.expand_playlist(ctx.clone(), pl.id.clone())? {
             total = total + jellydl.tui.item_size(f.clone())
+            // Each entry is also listed under its playlist, as a row of its own that can be marked.
+            let child = f.clone()
+            child.group = Option.Some(pl.id.clone())
+            out.push(child)
         }
         let row = pl.clone()
         row.media = Option.Some([jellydl.jellyfin.MediaSize { size: Option.Some(total) }])
         out.push(row)
+    }
+    // One header per series: its episodes are listed under it, and the header takes the newest date added.
+    let headers: Vec<jellydl.jellyfin.Item> = []
+    for it in out.clone() {
+        if it.kind == "Episode" {
+            if it.series_id is .Some(sid) {
+                let found = false
+                let at: u64 = 0
+                for k in 0..headers.len() {
+                    if headers[k].id == sid {
+                        found = true
+                        at = k
+                    }
+                }
+                if !found {
+                    headers.push(jellydl.jellyfin.Item { id: sid.clone(), name: it.series.clone() ?? "", kind: "Series", year: Option.None, series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.None, collection_type: Option.None, media: Option.None, added: it.added.clone(), series_id: Option.Some(sid.clone()), group: Option.None })
+                } else if (it.added.clone() ?? "") > (headers[at].added.clone() ?? "") {
+                    headers[at].added = it.added.clone()
+                }
+            }
+        }
+    }
+    for h in move headers {
+        out.push(move h)
     }
     out
 }

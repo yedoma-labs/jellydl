@@ -26,7 +26,7 @@ pub fn queued_size(s: State) -> u64 {
 
 pub fn status_line(s: view State) -> str {
     if s.running {
-        let pct = if s.want > 0 { s.got * 100 / s.want } else { 0 }
+        let pct = if s.want > 0 { capped(s.got * 100 / s.want) } else { 0 }
         let waiting = queued_items(s.clone()).len()
         let waiting_size = fmt_bytes(queued_size(s.clone()))
         "downloading ${s.current + 1}: $pct%  ·  done ${s.finished}  ·  failed ${s.failed}  ·  waiting $waiting ($waiting_size)"
@@ -103,10 +103,10 @@ pub fn fmt_bytes(n: u64) -> str {
 /// Remaining time of the batch at the current speed, "m:ss" or "h:mm:ss"; "–" when unknown.
 pub fn fmt_eta(s: State) -> str {
     let done_bytes = s.batch_done + if s.running { s.got } else { 0 }
-    if s.speed == 0 || s.batch_total <= done_bytes {
+    if s.speed == 0 || State.batch_total_now(s) <= done_bytes {
         return "–"
     }
-    let secs = (s.batch_total - done_bytes) / s.speed
+    let secs = (State.batch_total_now(s) - done_bytes) / s.speed
     let h = secs / 3600
     let m = (secs % 3600) / 60
     let sec = secs % 60
@@ -216,6 +216,7 @@ pub fn draw_help(s: State, mut v: tui.View<Msg>) {
         v.text("o              sort: recently added, name, year, server order (cycles)", .{})
         v.text("enter          details of the item (esc goes back)", .{})
         v.text("g              download the marked items (asks first)", .{})
+        v.text("→ ←            open / close a series (space on a series marks its episodes)", .{})
         v.text("tab            downloads page: x cancel file, r retry failed", .{})
         v.text("s              settings: download folder", .{})
         v.text("? or Esc       back from this page", .{})
@@ -239,7 +240,7 @@ pub fn draw_help(s: State, mut v: tui.View<Msg>) {
 
 /// The downloads page: the running file with its progress bar, and what finished this session.
 pub fn draw_downloads(s: State, mut v: tui.View<Msg>) {
-    let pct = if s.want > 0 { s.got * 100 / s.want } else { 0 }
+    let pct = if s.want > 0 { capped(s.got * 100 / s.want) } else { 0 }
     let filled = pct * 30 / 100
     let bar = std.text.concat("█".repeat(filled), "░".repeat(30 - filled))
     let now = if s.running && s.current < s.items.len() { s.items[s.current].name.clone() } else { "" }
@@ -256,8 +257,9 @@ pub fn draw_downloads(s: State, mut v: tui.View<Msg>) {
             v.text("no download running", .{ dim: true })
         }
         let done_bytes = s.batch_done + if s.running { s.got } else { 0 }
-        let overall = if s.batch_total > 0 { done_bytes * 100 / s.batch_total } else { 0 }
-        v.text("total: ${fmt_bytes(done_bytes)} of ${fmt_bytes(s.batch_total)}  ($overall%)", .{})
+        let total_now = State.batch_total_now(s)
+        let overall = if total_now > 0 { capped(done_bytes * 100 / total_now) } else { 0 }
+        v.text("total: ${fmt_bytes(done_bytes)} of ${fmt_bytes(total_now)}  ($overall%)", .{})
         v.text("speed: ${fmt_bytes(s.speed)}/s   ·   time left: ${fmt_eta(s.clone())}", .{})
         v.text("", .{})
         // The queue: marked items that have not started yet, in list order. The running file is not in it.
@@ -447,15 +449,57 @@ pub fn on_key(mut s: State, ev: terminal.Event, cmds: std.sync.Sink<Command>) ->
         } else if code == terminal.KEY_DOWN {
             State.move_cursor(mut s, 1)
         } else if code == ' ' {
-            if State.toggle(mut s) is .Some(index) {
+            let vis = State.visible(s)
+            if vis.len() > 0 && State.is_header(s, vis[s.cursor]) {
+                // On a series or playlist header: mark every entry under it, or unmark them all when all are marked.
+                let h = vis[s.cursor]
+                let eps = State.children_of(s, h)
+                let all_marked = true
+                for e in eps.clone() {
+                    if !s.done[e] && !s.marked[e] {
+                        all_marked = false
+                    }
+                }
+                for e in eps {
+                    if !s.done[e] && s.marked[e] == all_marked && (!s.running || !s.marked[e] || s.current != e) {
+                        s.marked[e] = !all_marked
+                        let _ = cmds.send(move Command.Toggle { index: e })
+                    }
+                }
+            } else if State.toggle(mut s) is .Some(index) {
                 let _ = cmds.send(move Command.Toggle { index: index })
+            }
+        } else if code == terminal.KEY_RIGHT || code == terminal.KEY_LEFT {
+            // Right opens a series or playlist header, left closes it; left on a row inside one goes back to its header.
+            let vis = State.visible(s)
+            if vis.len() > 0 {
+                let i = vis[s.cursor]
+                if State.is_header(s, i) {
+                    s.open[i] = code == terminal.KEY_RIGHT
+                } else if code == terminal.KEY_LEFT && (s.parent[i] >= 0 || s.under[i] >= 0) {
+                    let p = if s.parent[i] >= 0 { s.parent[i] } else { s.under[i] }
+                    let h = p.to_u64()
+                    for k in 0..vis.len() {
+                        if vis[k] == h {
+                            s.cursor = k
+                        }
+                    }
+                    s.open[h] = false
+                }
             }
         } else if code == 'a' {
             let vis = State.visible(s)
-            let chosen = count_visible_marked(s.clone(), vis.clone())
-            let open_unmarked = chosen < vis.len()
+            let targets: Vec<u64> = []
             for i in vis {
-                if !s.done[i] && s.marked[i] != open_unmarked {
+                if !State.is_header(s, i) {
+                    targets.push(i)
+                }
+            }
+            let chosen = count_visible_marked(s.clone(), targets.clone())
+            let open_unmarked = chosen < targets.len()
+            for i in targets {
+                // While a download runs, 'a' may add marks but not remove them.
+                if !s.done[i] && s.marked[i] != open_unmarked && (open_unmarked || !s.running || s.current != i) {
                     s.marked[i] = open_unmarked
                     let _ = cmds.send(move Command.Toggle { index: i })
                 }
@@ -720,4 +764,9 @@ pub fn drop_last(text: str) -> str {
         out.push_byte(text.byte(i))
     }
     out
+}
+
+/// A percentage, never above 100.
+pub fn capped(p: u64) -> u64 {
+    if p > 100 { 100 } else { p }
 }
