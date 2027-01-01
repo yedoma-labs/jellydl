@@ -141,7 +141,7 @@ pub fn lower_ascii(s: str) -> str {
 }
 
 /// Indices of the items that match the current filter, in list order. The cursor moves over these.
-pub fn State.visible(s: State) -> Vec<u64> {
+pub fn State.visible(s: view State) -> Vec<u64> {
     let out: Vec<u64> = []
     let q = lower_ascii(s.query.clone())
     for i in 0..s.items.len() {
@@ -150,32 +150,20 @@ pub fn State.visible(s: State) -> Vec<u64> {
         }
     }
     if s.sort != 3 {
-        // One text key per item, computed once. Insertion sort over the keys; equal keys keep their order.
+        // One key per item, computed once. The stable sort keeps the list order of equal keys;
+        // the name mode ascends, the other modes descend.
+        let mode = s.sort
         let keys: Vec<str> = []
-        for k in 0..out.len() {
-            keys.push(sort_key(s.sort, s.items[out[k]].clone()))
+        for i in 0..s.items.len() {
+            keys.push(sort_key(mode, s.items[i].clone()))
         }
-        let descending = s.sort != 1
-        for a in 1..out.len() {
-            let j = a
-            loop {
-                if j == 0 {
-                    break ()
-                }
-                let before = if descending { keys[j] > keys[j - 1] } else { keys[j] < keys[j - 1] }
-                if before {
-                    let tmp_item = out[j]
-                    out[j] = out[j - 1]
-                    out[j - 1] = tmp_item
-                    let tmp_key = keys[j].clone()
-                    keys[j] = keys[j - 1].clone()
-                    keys[j - 1] = tmp_key
-                    j = j - 1
-                } else {
-                    break ()
-                }
+        out.sort_by(|a: u64, b: u64| -> std.Ordering {
+            if mode == 1 {
+                std.Ord.cmp(keys[a], keys[b])
+            } else {
+                std.Ord.cmp(keys[b], keys[a])
             }
-        }
+        })
     }
     out
 }
@@ -214,7 +202,7 @@ pub fn sort_name(mode: u64) -> str {
 
 /// Moves the cursor by `delta`, staying inside the visible list.
 pub fn State.move_cursor(mut s: State, delta: i64) {
-    let n = State.visible(s.clone()).len()
+    let n = State.visible(s).len()
     if n == 0 {
         s.cursor = 0
         return ()
@@ -225,7 +213,7 @@ pub fn State.move_cursor(mut s: State, delta: i64) {
 /// Toggles the mark on the row under the cursor and returns that item's index. Downloaded rows
 /// and rows in progress stay as they are.
 pub fn State.toggle(mut s: State) -> Option<u64> {
-    let vis = State.visible(s.clone())
+    let vis = State.visible(s)
     if vis.len() == 0 { return Option<u64>.None }
     let i = vis[s.cursor]
     if s.done[i] { return Option<u64>.None }
@@ -245,7 +233,7 @@ pub fn State.chosen_count(s: State) -> u64 {
 }
 
 /// Short line for one item: mark, state, kind, name and year or album.
-pub fn row_text(s: State, i: u64) -> str {
+pub fn row_text(s: view State, i: u64) -> str {
     let mark = if s.done[i] { "✓" } else if s.marked[i] { "●" } else { " " }
     let it = s.items[i].clone()
     let extra = if it.kind == "Audio" { it.album.clone() ?? "" } else if it.kind == "Episode" { it.series.clone() ?? "" } else { year_text(it.year.clone()) }
