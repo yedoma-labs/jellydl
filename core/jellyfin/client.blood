@@ -19,15 +19,23 @@ pub fn login(base: str, device_id: str, username: str, password: str) -> Session
     let body = AuthBody { username: username.clone(), password: password.clone() }
     let req = http.ClientRequest.post("$base/Users/AuthenticateByName")
         .with_header("Authorization", auth_header(device_id, ""))?
+        .with_timeout(request_timeout())
         .with_json(body)
     let reply: AuthReply = http.Client.execute(req)?.filter_status_ok()?.json<AuthReply>()?
     Session { base: base.clone(), token: reply.token, user_id: reply.user.id }
 }
 
 /// GETs `path` (starting with "/") from the server and decodes the JSON reply.
+/// Bounds every Jellyfin request, so a stalled server can never wedge the
+/// daemon's HTTP loop, the socket door, or the startup migration.
+fn request_timeout() -> http.ClientTimeout {
+    http.ClientTimeout { connect_ms: 5000u64, headers_ms: 10000u64, total_ms: 20000u64, idle_ms: 10000u64 }
+}
+
 pub fn get_json<T: std.Json>(s: Session, path: str, device_id: str) -> T needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
     let req = http.ClientRequest.get("${s.base}$path")
         .with_header("Authorization", auth_header(device_id, s.token))?
+        .with_timeout(request_timeout())
     http.Client.execute(req)?.filter_status_ok()?.json<T>()?
 }
 
@@ -35,6 +43,7 @@ pub fn get_json<T: std.Json>(s: Session, path: str, device_id: str) -> T needs {
 pub fn logout(s: Session, device_id: str) -> () needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
     let req = http.ClientRequest.post("${s.base}/Sessions/Logout")
         .with_header("Authorization", auth_header(device_id, s.token))?
+        .with_timeout(request_timeout())
     let _ = http.Client.execute(req)?.filter_status_ok()?
 }
 

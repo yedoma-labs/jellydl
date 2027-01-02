@@ -9,17 +9,30 @@ pub fn socket_path(dir: str) -> str {
 }
 
 /// Sends one request line to a running daemon and returns its answer line.
-pub fn ask(path: str, line: str) -> str needs { std.sys.Net, std.os.Libc } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+pub fn ask(path: str, line: str) -> str needs { std.sys.Net, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
     let fd = std.os.unix_connect(path)?
     defer std.sys.Net.close_quiet(move fd)
     std.sys.Net.send(fd, "$line\n")?
+    // Bounded read: a wedged daemon must not hang the CLI or the watchdog.
+    let _ = try { std.os.fcntl_nonblocking(fd.borrow().raw_fd(), true)?; true } catch { std.os.Errno { .. } => false }
+    let deadline = std.sys.Clock.now() + 5_000_000_000u64
+    let reply = ""
     let rx = std.bytes.Bytes.with_capacity(512)
-    let _ = std.sys.Net.recv_upto(fd, mut rx, 512)?
-    rx.to_str()?.trim()
+    while reply.len() < 512 && !reply.contains("\n") {
+        if std.sys.Clock.now() > deadline { break }
+        let got = try { std.sys.Net.recv_upto(fd, mut rx, 512)? } catch { _ => 0u64 }
+        if got == 0 {
+            std.time.sleep(std.time.millis(20))
+            continue
+        }
+        reply = "$reply${try { rx.to_str()? } catch { _ => break }}"
+        rx.clear()
+    }
+    reply.trim()
 }
 
 /// One line for the screen: whether a daemon answers on its socket, and which one.
-pub fn probe(path: str) -> str needs { std.sys.Net, std.os.Libc } {
+pub fn probe(path: str) -> str needs { std.sys.Net, std.os.Libc, std.sys.Clock } {
     try {
         "daemon: ${ask(path.clone(), "status")?}"
     } catch {

@@ -36,7 +36,7 @@ pub fn paint(code: str, text: str) -> str needs { std.sys.Env } {
 /// user stay. The daemon writes the cleared config (it is the only config writer).
 /// If the server does not confirm the logout, the token is still forgotten here, and
 /// the message says so.
-pub fn logout(dir: str) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Net, std.os.Libc } fails { std.sys.IoError, std.Malformed } {
+pub fn logout(dir: str) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Net, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
     let c = jellydl.store.load_config(dir.clone())?
     if c.token.is_empty() {
         say("not signed in")?

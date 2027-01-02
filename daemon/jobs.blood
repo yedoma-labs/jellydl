@@ -74,30 +74,22 @@ pub fn restore_pending(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<JobRe
     }
 }
 
-/// One-time migration of the pre-daemon `$dir/queue` file: one item id per
-/// line, the ids the old TUI had marked but not finished when it quit. Each id
-/// is expanded into downloadable files exactly like the HTTP `/api/download`
-/// endpoint (files as themselves, playlists via their entries, other
-/// containers via their children) and enqueued as one job; already-downloaded
-/// files are skipped via the ledger and partial files resume via `Range`.
-/// Ids already pending in a restored job are skipped, ids that cannot be
-/// expanded stay in the file for the next start, and a missing session leaves
-/// the file untouched. Returns how many files were enqueued.
-pub fn migrate_legacy_queue(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>) -> u64 needs { std.sys.Fs, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } {
-    let wanted: Vec<str> = []
-    try {
-        for line in jellydl.store.read_or_empty("$dir/queue")?.lines() {
-            let t = line.trim()
-            if !t.is_empty() { wanted.push(t.clone()) }
-        }
-    } catch { _ => return 0 }
-    if wanted.is_empty() { return 0 }
-    let config = try { jellydl.store.load_config(dir.clone())? } catch { _ => return 0 }
-    if config.token.is_empty() { return 0 }
+/// Expands one batch of legacy `$dir/queue` ids (the pre-daemon TUI's
+/// pending downloads) into downloadable files, exactly like the HTTP
+/// `/api/download` endpoint: files as themselves, playlists via their
+/// entries, other containers via their children. Returns the newly found
+/// files, the ids that could not be expanded, and whether a stored session
+/// existed. The caller enqueues the files once the whole queue is processed,
+/// so already-downloaded files are skipped via the ledger and partial files
+/// resume via `Range`. A missing session returns the batch as failed and
+/// `had_session = false`, so the caller can retry once the user logs in.
+pub fn migrate_batch(dir: str, batch: Vec<str>, store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>) -> (Vec<str>, Vec<str>, bool) needs { std.sys.Fs, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } {
+    let config = try { jellydl.store.load_config(dir.clone())? } catch { _ => return (Vec.new<str>(), batch.clone(), false) }
+    if config.token.is_empty() { return (Vec.new<str>(), batch.clone(), false) }
     let session = jellydl.jellyfin.Session { base: config.server.clone(), token: config.token.clone(), user_id: config.user_id.clone() }
     let files: Vec<str> = []
     let failed: Vec<str> = []
-    for want in wanted {
+    for want in batch {
         let pending = std.sync.Shared.with_mutex(store, { jobs => {
             for j in jobs {
                 if j.state == "queued" || j.state == "running" {
@@ -122,15 +114,7 @@ pub fn migrate_legacy_queue(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<
             }
         } catch { _ => failed.push(want.clone()) }
     }
-    if !files.is_empty() {
-        enqueue(dir.clone(), store, "resumed from previous version", files, false)
-    }
-    if failed.is_empty() {
-        let _ = try { std.sys.Fs.remove("$dir/queue")?; true } catch { std.sys.IoError { .. } => false }
-    } else {
-        let _ = try { jellydl.store.write_private(dir.clone(), "queue", "${std.text.join(failed, "\n")}\n")?; true } catch { std.sys.IoError { .. } => false }
-    }
-    files.len()
+    (files, failed, true)
 }
 
 /// The queue as JSON, newest first, for `GET /api/jobs`.
