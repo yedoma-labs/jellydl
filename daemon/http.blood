@@ -322,7 +322,7 @@ function renderInto(el,items,extraFn,filtered){
 function skeleton(el){el.innerHTML='<div class="skel"></div><div class="skel"></div><div class="skel"></div>'}
 function browseExtra(i){
   if(i.kind==="Series"||i.kind==="MusicAlbum")return '<button data-act="watch" data-id="'+esc(i.id)+'">'+t("watch")+'</button>';
-  if(i.kind==="Playlist")return '<button data-act="open" data-id="'+esc(i.id)+'">'+t("view")+'</button>';
+  if(i.kind==="Playlist")return '<button data-act="open" data-id="'+esc(i.id)+'">'+t("open")+'</button>';
   return '<button data-act="open" data-id="'+esc(i.id)+'">'+t("open")+'</button>';
 }
 function refreshBrowse(){
@@ -347,7 +347,7 @@ function refreshPlaylists(){
     document.getElementById("playlists_count").textContent=items.length+" "+t("items");
     if(!items.length){el.innerHTML='<p class="muted">'+t("no_playlists")+'</p>';return}
     el.innerHTML=items.map(function(i){
-      return '<div class="card item" style="--kind:'+kindColor(i.kind)+'"><div class="head"><span class="icon">'+kindIcon(i.kind)+'</span><span class="badge">'+esc(i.kind)+'</span>'+badge(i)+'</div><div class="name" data-act="detail" data-id="'+esc(i.id)+'">'+esc(i.name)+'</div><div class="sub">'+esc(sub(i))+'</div>'+actions(i,'<button data-act="open" data-id="'+esc(i.id)+'">'+t("view")+'</button>')+'</div>';
+      return '<div class="card item" style="--kind:'+kindColor(i.kind)+'"><div class="head"><span class="icon">'+kindIcon(i.kind)+'</span><span class="badge">'+esc(i.kind)+'</span>'+badge(i)+'</div><div class="name" data-act="detail" data-id="'+esc(i.id)+'">'+esc(i.name)+'</div><div class="sub">'+esc(sub(i))+'</div>'+actions(i,'<button data-act="open" data-id="'+esc(i.id)+'">'+t("open")+'</button>')+'</div>';
     }).join("");
   }).catch(fail);
 }
@@ -539,7 +539,7 @@ fn items_json(items: Vec<jellydl.jellyfin.Item>, server: str, ledger: jellydl.co
 /// The JSON API: everything under `/api/` that touches config, ledger, watch list or Jellyfin.
 /// GET reads; POST writes (mark, unmark, watch, unwatch, download, sync). Other methods and
 /// unknown paths are answered by `route_reply` before this runs.
-pub fn api_reply(method: str, target: str, dir: str, pid: u32, store: std.sync.Shared<std.sync.Mutex<Vec<jellydl.daemon.jobs.JobRec>>>) -> (u16, str, str) needs { std.sys.Fs, http.Client } {
+pub fn api_reply(method: str, target: str, dir: str, pid: u32, store: std.sync.Shared<std.sync.Mutex<Vec<jellydl.daemon.jobs.JobRec>>>) -> (u16, str, str) needs { std.sys.Fs, http.Client } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader } {
     if route_reply(method.clone(), target.clone(), pid) is .Some(r) {
         return r
     }
@@ -706,7 +706,12 @@ fn serve_http_one(move client: std.os.Fd, dir: str, pid: u32, store: std.sync.Sh
     if parts.len() < 2 {
         return ()
     }
-    let (status, content_type, body) = api_reply(parts[0].clone(), parts[1].clone(), dir, pid, store)
+    // A bad request must never take the daemon down: answer 500 and keep serving.
+    let (status, content_type, body) = try {
+        api_reply(parts[0].clone(), parts[1].clone(), dir, pid, store)?
+    } catch {
+        _ => (500u16, "application/json", "{\"error\":\"internal error\"}")
+    }
     let head = "HTTP/1.1 $status ${reason(status)}\r\nContent-Type: $content_type\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n"
     let _ = try { std.sys.Net.send(client, "$head$body")? } catch { _ => () }
 }
@@ -721,9 +726,9 @@ pub fn serve_http(dir: str, port: u16, stop: std.sync.Shared<std.sync.Atomic<boo
     defer std.sys.Net.close_quiet(move listener)
     loop {
         if stop.with({ a => std.sync.Atomic.load(a, .Acquire) }) { break }
-        // A queued download runs here, between accepts, on the thread that owns the
-        // HTTP client. The next request is answered when it finishes.
-        jellydl.daemon.jobs.run_next(dir.clone(), store)
+        // One file of a queued download runs here, between accepts, on the
+        // thread that owns the HTTP client. A job error must not stop serving.
+        let _ = try { jellydl.daemon.jobs.run_next(dir.clone(), store)?; true } catch { _ => false }
         try {
             let client = std.os.accept_nonblocking(listener)?
             serve_http_one(move client, dir.clone(), std.os.current_pid(), store)
