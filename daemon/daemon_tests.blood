@@ -2,7 +2,7 @@ namespace jellydl.daemon
 
 test "ping, status and shutdown have their answers" {
     assert answer("ping", 1) == "pong"
-    assert answer("  status  ", 42) == "running version=0.1.0 pid=42"
+    assert answer("  status  ", 42) == "running version=${jellydl.daemon_proto.VERSION} pid=42"
     assert answer("shutdown", 1) == "bye"
 }
 

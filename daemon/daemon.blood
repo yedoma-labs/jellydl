@@ -103,7 +103,13 @@ pub fn serve(dir: str, path: str) needs { std.sys.Net, std.sys.Fs, std.os.Libc, 
         std.sys.IoError { .. } => ()
     }
     let port = jellydl.daemon_proto.http_port()
-    std.sys.Stdio.write_out("jellydl daemon: socket ${path} · web interface http://127.0.0.1:$port/\n")?
+    // What this process offers, so a human or a log reader can tell whether
+    // every door is up. The HTTP door reports its own bind result below.
+    std.sys.Stdio.write_out("jellydl daemon ${jellydl.daemon_proto.VERSION}\n")?
+    std.sys.Stdio.write_out("  socket: $path (jellydl ask ping|status|shutdown, login/logout)\n")?
+    std.sys.Stdio.write_out("  web:    http://127.0.0.1:$port/ (web UI + HTTP API)\n")?
+    std.sys.Stdio.write_out("  mcp:    jellydl mcp (stdio, read-only tools)\n")?
+    std.sys.Stdio.write_out("  cli:    jellydl <command> (auto-starts this daemon)\n")?
     let listener = std.os.unix_listen_with_mode(path.clone(), 4, 384)?
     let stop = std.sync.Shared.new_atomic(false)
     let jobs = jellydl.daemon.jobs.new_store()
@@ -119,7 +125,11 @@ pub fn serve(dir: str, path: str) needs { std.sys.Net, std.sys.Fs, std.os.Libc, 
         try {
             jellydl.daemon.http.serve_http(dir.clone(), jellydl.daemon_proto.http_port(), stop, jobs)?
         } catch {
-            std.os.Errno { .. } => ()
+            std.os.Errno { .. } => {
+                // The socket door keeps running, but HTTP is dead: say so
+                // loudly instead of pretending everything is fine.
+                let _ = try { std.sys.Stdio.write_out("jellydl daemon: ERROR web interface did not start on http://127.0.0.1:${jellydl.daemon_proto.http_port()}/ — the port is probably already in use by another daemon\n")?; true } catch { _ => false }
+            }
         }
         std.sync.Shared.release_mutex_with(move jobs) { move _queue => () }
         let _socket_done = std.tasks.Task.join(move socket_task)
