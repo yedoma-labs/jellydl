@@ -16,6 +16,14 @@ test "json_escape escapes quotes, backslashes and newlines" {
     assert json_escape("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
 }
 
+test "json_escape keeps multi-byte UTF-8 intact" {
+    assert json_escape("Grüße ä ö ü Ä") == "\"Grüße ä ö ü Ä\""
+    assert json_escape("Ханты-Мансийск") == "\"Ханты-Мансийск\""
+    assert json_escape("中文电影") == "\"中文电影\""
+    assert json_escape("🎬") == "\"🎬\""
+    assert json_escape("ä\u{1F3AC}b") == "\"ä🎬b\""
+}
+
 test "route_reply serves the page, ping and status" {
     let page = route_reply("GET", "/", 42)
     assert page is .Some((200u16, _, _))
