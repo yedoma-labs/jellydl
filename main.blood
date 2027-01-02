@@ -13,7 +13,7 @@ pub fn known_command(name: str) -> bool {
 }
 
 /// The version of this build, printed by --version.
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 
 pub fn usage() -> str needs { std.sys.Env } {
     "${jellydl.cli.banner()}
@@ -274,7 +274,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } {
                 if args.len() > 0 && args[0] == "daemon" {
                     jellydl.daemon_client.ensure_daemon(dir.clone())
                     std.sys.Stdio.write_out("${jellydl.daemon_proto.probe(jellydl.daemon_proto.socket_path(dir.clone()))}\n")?
-                    std.sys.Stdio.write_out("web interface: http://127.0.0.1:${jellydl.daemon_proto.http_port()}/\n")?
+                    std.sys.Stdio.write_out("interfaces:\n")?
+                    std.sys.Stdio.write_out("  socket: ${jellydl.daemon_proto.socket_path(dir.clone())} (jellydl ask ping|status|shutdown)\n")?
+                    std.sys.Stdio.write_out("  web:    http://127.0.0.1:${jellydl.daemon_proto.http_port()}/ (web UI + HTTP API)\n")?
+                    std.sys.Stdio.write_out("  mcp:    jellydl mcp (stdio, read-only tools)\n")?
+                    std.sys.Stdio.write_out("  cli:    jellydl <command> (auto-starts this daemon)\n")?
                 } else if args.len() > 0 && args[0] == "mcp" {
                     jellydl.mcp.serve(jellydl.daemon_proto.socket_path(dir.clone()), dir.clone())?
                 } else if args.len() > 1 && args[0] == "ask" {

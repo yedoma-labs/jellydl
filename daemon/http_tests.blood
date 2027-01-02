@@ -21,7 +21,7 @@ test "route_reply serves the page, ping and status" {
     assert page is .Some((200u16, _, _))
     assert route_reply("GET", "/api/ping", 42) == .Some((200u16, "application/json", "{\"pong\":true}"))
     let status = route_reply("GET", "/api/status", 42)
-    assert status is .Some((200u16, _, body)) && body.contains("\"pid\":42") && body.contains("\"version\":\"0.1.0\"")
+    assert status is .Some((200u16, _, body)) && body.contains("\"pid\":42") && body.contains("\"version\":\"${jellydl.daemon_proto.VERSION}\"")
 }
 
 test "route_reply defers the JSON API and rejects non-GET and unknown paths" {

@@ -1,7 +1,7 @@
 namespace jellydl.daemon_proto
 
 /// Version of the daemon; a client with another version restarts it (see the update notes).
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 
 /// Socket file inside the config directory.
 pub fn socket_path(dir: str) -> str {

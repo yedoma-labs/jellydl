@@ -30,16 +30,30 @@ fn wait_down(sock: str) needs { std.sys.Net, std.os.Libc, std.sys.Clock } {
     }
 }
 
-fn wait_up(sock: str) needs { std.sys.Net, std.os.Libc, std.sys.Clock } {
+/// Whether the daemon answers on its HTTP door. The socket alone is not
+/// enough: a daemon whose HTTP bind failed still answers `ask ping`, and
+/// every client command would then fail with "no connection".
+fn http_ping(base: str) -> bool needs { http.Client } {
+    try {
+        http.Client.execute(http.ClientRequest.get("$base/api/ping"))?.status == 200u16
+    } catch {
+        _ => false
+    }
+}
+
+fn wait_up(sock: str, base: str) needs { std.sys.Net, std.os.Libc, std.sys.Clock, http.Client } {
     let tries: u64 = 50
     for _ in 0..tries {
-        if try { jellydl.daemon_proto.ask(sock.clone(), "ping")? == "pong" } catch { _ => false } { return }
+        let socket_ok = try { jellydl.daemon_proto.ask(sock.clone(), "ping")? == "pong" } catch { _ => false }
+        if socket_ok && http_ping(base.clone()) { return }
         std.sys.Clock.sleep(std.time.millis(100))
     }
 }
 
 /// Starts `jellydl-daemon` detached, next to this binary when possible.
-fn spawn_daemon() needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+/// Its output goes to `$dir/daemon.log`, so the startup banner (socket, web
+/// URL, MCP) is visible after an auto-start instead of vanishing.
+fn spawn_daemon(dir: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let program = try {
         let self_path = std.sys.Process.self_path()?
         let slash = self_path.rfind("/")?
@@ -48,21 +62,23 @@ fn spawn_daemon() needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std
         _ => "jellydl-daemon",
     }
     // Background with nohup through a shell: the shell exits at once, the daemon
-    // keeps running detached (its stdout/stderr are discarded either way).
-    let _ = std.sys.Process.run_status(std.sys.shell_command("nohup ${program} >/dev/null 2>&1 &"))?
+    // keeps running detached.
+    let _ = std.sys.Process.run_status(std.sys.shell_command("nohup ${program} >> ${dir}/daemon.log 2>&1 &"))?
 }
 
-/// Makes sure a daemon of the current version answers on the socket, starting one
-/// detached when none does and restarting a stale one. Best effort: a spawn
-/// failure leaves the caller to report the daemon as unreachable.
-pub fn ensure_daemon(dir: str) -> () needs { std.sys.Net, std.os.Libc, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Fs } {
+/// Makes sure a daemon of the current version answers on both its doors,
+/// starting one detached when none does and restarting a stale or HTTP-dead
+/// one. Best effort: a spawn failure leaves the caller to report the daemon
+/// as unreachable.
+pub fn ensure_daemon(dir: str) -> () needs { std.sys.Net, std.os.Libc, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Fs, http.Client } {
     let sock = jellydl.daemon_proto.socket_path(dir.clone())
-    if current(sock.clone()) { return }
+    let base = base_url()
+    if current(sock.clone()) && http_ping(base.clone()) { return }
     let _ = try { jellydl.daemon_proto.ask(sock.clone(), "shutdown")? } catch { _ => "" }
     wait_down(sock.clone())
     let _ = try {
-        spawn_daemon()?
-        wait_up(sock.clone())
+        spawn_daemon(dir.clone())?
+        wait_up(sock.clone(), base.clone())
         true
     } catch {
         _ => false

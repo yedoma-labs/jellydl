@@ -800,6 +800,7 @@ fn step_migration(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<jellydl.da
 
 pub fn serve_http(dir: str, port: u16, stop: std.sync.Shared<std.sync.Atomic<bool>>, store: std.sync.Shared<std.sync.Mutex<Vec<jellydl.daemon.jobs.JobRec>>>) needs { std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio, http.Client, http.Tls, std.sys.Poll, http.HostLookup } fails { std.os.Errno } {
     let listener = std.os.tcp_listen(http.LOOPBACK, port, 8)?
+    let _ = try { std.sys.Stdio.write_out("jellydl daemon: web interface listening on http://127.0.0.1:$port/\n")?; true } catch { _ => false }
     // The accept below must actually be non-blocking, or the stop flag is never re-checked.
     let _ = try { std.os.fcntl_nonblocking(listener.borrow().raw_fd(), true)? } catch { std.os.Errno { .. } => () }
     defer std.sys.Net.close_quiet(move listener)
