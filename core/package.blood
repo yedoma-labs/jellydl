@@ -1,0 +1,12 @@
+Package {
+    name: "jellydl-core"
+    version: "0.1.0"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "http", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
+        Dep { name: "http.tls", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/http/tls" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
+        Dep { name: "tls", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/tls" }, caps: [.Fs], allow_ffi: false },
+        Dep { name: "tls.io", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/tls/io" }, caps: [.Fs, .Net], allow_ffi: false },
+        Dep { name: "tls.awslc", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/tls/awslc" }, caps: [.Fs, .Random], allow_ffi: true },
+    ]
+}

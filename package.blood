@@ -4,6 +4,7 @@ Package {
     entry: "jellydl.main"
     ffi: Ffi {}
     deps: [
+        Dep { name: "jellydl-core", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
         Dep { name: "http.tls", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/http/tls" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true },
         Dep { name: "tls", source: .Git { url: "https://github.com/yedoma-labs/blood.git", rev: "7b84f5e3ccc5e7cb94b1fbbbe7b102571e80f197", path: "pkg/tls" }, caps: [.Fs], allow_ffi: false },
