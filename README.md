@@ -64,7 +64,9 @@ curl http://127.0.0.1:8765/api/item/<jellyfin-id>
 curl http://127.0.0.1:8765/api/playlist/<jellyfin-id>
 ```
 
-Endpoints are `GET` only; library, playlist, search, item and playlist endpoints answer `401` when no session is stored (run `jellydl login` first) and `502` when Jellyfin cannot be reached. There is no HTTP endpoint to download or to shut the daemon down.
+The web interface at `/` covers the same surface in a browser: browsing libraries and series, search, playlists, the watch queue, sorting and filtering, marking/unmarking, and starting downloads. Downloads run as daemon jobs and are listed (with progress) under `Downloads`; a file is marked in the ledger only once it is complete.
+
+Writes go to `POST` endpoints (parameters in the query string, no body). `POST /api/download?id=…` enqueues a file, a container (series, album, library) or a whole playlist and answers `202` with the job id; `POST /api/sync` enqueues everything on the watch list; `POST /api/mark` and `POST /api/unmark` change the ledger; `POST /api/watch` and `POST /api/unwatch` change the watch list. `GET /api/jobs` lists queued, running and finished jobs, and `GET /api/children?parent=…` lists one level of a library or series. Reads other than `ping`/`status` answer `401` when no session is stored (run `jellydl login` first) and `502` when Jellyfin cannot be reached. There is no HTTP endpoint to shut the daemon down.
 
 ### MCP server
 

@@ -1,0 +1,134 @@
+/// Download jobs owned by the daemon. A job is a label plus the Jellyfin ids of the files
+/// it fetches; the HTTP adapter enqueues jobs from its POST endpoints and the HTTP loop
+/// runs them one at a time between accepts, so the job state always lives on the thread
+/// that owns the HTTP client. Jobs are kept in memory only: a daemon restart drops the
+/// history, but every finished file stays marked in the ledger.
+namespace jellydl.daemon.jobs
+
+/// One job in the queue. `state` is "queued", "running", "done" or "error".
+pub struct JobRec {
+    pub id: u64,
+    pub label: str,
+    pub state: str,
+    pub total: u64,
+    pub done: u64,
+    pub skipped: u64,
+    pub current: str,
+    pub bytes: u64,
+    pub total_bytes: u64,
+    pub error: str,
+    pub force: bool,
+    pub ids: Vec<str>,
+}
+
+/// The shared queue type, spelled out at every use: jobs are appended by request
+/// handlers and consumed by `run_next`.
+pub fn new_store() -> std.sync.Shared<std.sync.Mutex<Vec<JobRec>>> {
+    std.sync.Shared.new_mutex([])
+}
+
+/// Appends a job and returns its id. Ids are sequential from 1.
+pub fn enqueue(store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>, label: str, ids: Vec<str>, force: bool) -> u64 {
+    let id = std.sync.Shared.with_mutex(store, { jobs => {
+        let next = 1
+        for j in jobs { if j.id >= next { next = j.id + 1 } }
+        next
+    } })
+    std.sync.Shared.with_mutex(store, { mut jobs => jobs.push(JobRec { id: id, label: label.clone(), state: "queued", total: ids.len(), done: 0, skipped: 0, current: "", bytes: 0, total_bytes: 0, error: "", force: force, ids: ids.clone() }) })
+    id
+}
+
+/// The queue as JSON, newest first, for `GET /api/jobs`.
+pub fn jobs_json(store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>) -> str {
+    std.sync.Shared.with_mutex(store, { jobs => {
+        let out = "["
+        let i = jobs.len()
+        while i > 0 {
+            i = i - 1
+            if i + 1 < jobs.len() { out.push(",") }
+            let j = jobs[i]
+            out.push("{\"id\":${j.id},\"label\":${jellydl.daemon.http.json_escape(j.label.clone())},\"state\":${jellydl.daemon.http.json_escape(j.state.clone())},\"total\":${j.total},\"done\":${j.done},\"skipped\":${j.skipped},\"current\":${jellydl.daemon.http.json_escape(j.current.clone())},\"bytes\":${j.bytes},\"total_bytes\":${j.total_bytes},\"error\":${jellydl.daemon.http.json_escape(j.error.clone())}}")
+        }
+        out.push("]")
+        out
+    } })
+}
+
+/// True when at least one job is queued or running.
+pub fn busy(store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>) -> bool {
+    std.sync.Shared.with_mutex(store, { jobs => {
+        for j in jobs {
+            if j.state == "queued" || j.state == "running" { return true }
+        }
+        false
+    } })
+}
+
+fn set_job(store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>, id: u64, update: |mut JobRec| -> () from { update }) {
+    std.sync.Shared.with_mutex(store, { mut jobs => {
+        for j in mut jobs {
+            if j.id == id { update(mut j) }
+        }
+    } })
+}
+
+/// Fetches one file and marks it in the ledger on success. Returns false when it was
+/// already there and `force` is off. Mirrors `jellydl.cli.fetch_item` without the UI.
+fn fetch_one(dir: str, config: jellydl.store.Config, item: jellydl.jellyfin.Item, force: bool, on_progress: (u64, u64) -> bool) -> bool needs { std.sys.Fs, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, jellydl.download.DownloadError } {
+    let ledger = jellydl.store.load_ledger(dir.clone())?
+    if !force && ledger.contains(config.server.clone(), item.id.clone()) {
+        return false
+    }
+    let rel = jellydl.jellyfin.relative_path(item.clone())
+    let target = "${config.root}/$rel"
+    let job = jellydl.download.Job {
+        url: jellydl.jellyfin.download_url(jellydl.jellyfin.Session { base: config.server.clone(), token: config.token.clone(), user_id: config.user_id.clone() }, item.id.clone()),
+        auth: jellydl.jellyfin.auth_header(config.device_id.clone(), config.token.clone()),
+        dir: jellydl.download.folder_of(target.clone()),
+        target: target.clone(),
+        allow_http: config.allow_http,
+        allow_private: config.allow_private,
+    }
+    let _outcome = jellydl.download.fetch(job, on_progress)?
+    let mut_ledger = ledger
+    mut_ledger.mark(config.server.clone(), item.id.clone())
+    jellydl.store.save_ledger(dir.clone(), mut_ledger)?
+    true
+}
+
+/// Runs the oldest queued job to completion, if any. A failed file does not stop the
+/// rest of the job; the job ends in "error" when at least one file failed.
+pub fn run_next(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>) needs { std.sys.Fs, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } {
+    let next = std.sync.Shared.with_mutex(store, { mut jobs => {
+        for j in mut jobs {
+            if j.state == "queued" { j.state = "running"; return Option.Some(j.id) }
+        }
+        Option.None
+    } })
+    let .Some(id) = next else { return }
+    let config = try { jellydl.store.load_config(dir.clone())? } catch { _ => { set_job(store, id, { mut j => j.state = "error"; j.error = "the config could not be read" }); return } }
+    let session = jellydl.jellyfin.Session { base: config.server.clone(), token: config.token.clone(), user_id: config.user_id.clone() }
+    let ids = std.sync.Shared.with_mutex(store, { jobs => {
+        let out: Vec<str> = []
+        for j in jobs {
+            if j.id == id { for x in j.ids { out.push(x.clone()) } }
+        }
+        out
+    } })
+    let force = std.sync.Shared.with_mutex(store, { jobs => {
+        for j in jobs { if j.id == id { return j.force } }
+        false
+    } })
+    let failed = false
+    for file_id in ids {
+        let item = try { jellydl.jellyfin.item(session.clone(), config.device_id.clone(), file_id.clone())? } catch { _ => { failed = true; set_job(store, id, { mut j => j.error = "the server did not answer for ${file_id}" }); continue } }
+        set_job(store, id, { mut j => j.current = item.name.clone() })
+        let downloaded = try {
+            fetch_one(dir.clone(), config.clone(), item.clone(), force, { (done: u64, total: u64) -> bool => { set_job(store, id, { mut j => j.bytes = done; j.total_bytes = total }); true } })?
+        } catch {
+            _ => { failed = true; set_job(store, id, { mut j => j.error = "${item.name}: the download failed" }); continue }
+        }
+        set_job(store, id, { mut j => j.done = j.done + 1; if !downloaded { j.skipped = j.skipped + 1 } })
+    }
+    set_job(store, id, { mut j => j.state = if failed { "error" } else { "done" }; j.current = "" })
+}

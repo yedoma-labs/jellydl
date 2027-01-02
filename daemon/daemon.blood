@@ -39,15 +39,18 @@ pub fn serve_one(move client: std.os.Fd, pid: u32) -> bool needs { std.sys.Net }
 /// forked beside the HTTP adapter (web interface and JSON API, on loopback only); a failed
 /// HTTP bind does not stop the socket door. A socket left over from a run that ended
 /// badly is replaced.
-pub fn serve(dir: str, path: str) needs { std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Clock, std.tasks.Tasks, http.Client } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+pub fn serve(dir: str, path: str) needs { std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Clock, std.tasks.Tasks, http.Client, http.Tls, std.sys.Poll, http.HostLookup, std.sys.Stdio } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
     // No leftover socket is fine: the listener below fails if the path is still in use.
     try {
         std.sys.Fs.remove(path.clone())?
     } catch {
         std.sys.IoError { .. } => ()
     }
+    let port = jellydl.daemon.http.http_port()
+    std.sys.Stdio.write_out("jellydl daemon: socket ${path} · web interface http://127.0.0.1:$port/\n")?
     let listener = std.os.unix_listen_with_mode(path.clone(), 4, 384)?
     let stop = std.sync.Shared.new_atomic(false)
+    let jobs = jellydl.daemon.jobs.new_store()
     // The listener is a linear Fd, so it travels into the fork through a Shared mutex.
     let listener_cell = std.sync.Shared.new_mutex(Option.Some(move listener))
     scope {
@@ -57,10 +60,11 @@ pub fn serve(dir: str, path: str) needs { std.sys.Net, std.sys.Fs, std.os.Libc, 
         // The HTTP door runs on the calling thread, which owns the HTTP client (its TLS
         // backend is not shareable). A failed HTTP bind must not stop the socket door.
         try {
-            jellydl.daemon.http.serve_http(dir.clone(), jellydl.daemon.http.http_port(), stop)?
+            jellydl.daemon.http.serve_http(dir.clone(), jellydl.daemon.http.http_port(), stop, jobs)?
         } catch {
             std.os.Errno { .. } => ()
         }
+        std.sync.Shared.release_mutex_with(move jobs) { move _queue => () }
         let _socket_done = std.tasks.Task.join(move socket_task)
         // The forked socket loop consumed the listener; if it never started, close it here.
         std.sync.Shared.release_mutex_with(move listener_cell) { move v => match move v { .Some(fd) => std.sys.Net.close_quiet(move fd), .None => () } }
