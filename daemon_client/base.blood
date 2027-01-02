@@ -1,0 +1,8 @@
+namespace jellydl.daemon_client
+
+/// The loopback base URL of the daemon's web interface. Resolving it reads
+/// `JELLYDL_HTTP_PORT`, so this stays on the main thread; the HTTP helpers take
+/// the resolved base as a parameter and never touch the environment.
+pub fn base_url() -> str needs { std.sys.Env } {
+    "http://127.0.0.1:${jellydl.daemon_proto.http_port()}"
+}

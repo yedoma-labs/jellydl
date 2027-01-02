@@ -1,0 +1,299 @@
+namespace jellydl.daemon_client
+
+/// A failure talking to the daemon over HTTP. `Unreachable` means the daemon does not
+/// answer; `NotSignedIn` means the daemon has no stored session; `BadResponse` is a
+/// daemon or decoding failure.
+pub enum DaemonError {
+    Unreachable,
+    NotSignedIn,
+    BadResponse,
+}
+
+fn status_error(status: u16) -> DaemonError {
+    if status == 401u16 { .NotSignedIn } else { .BadResponse }
+}
+
+fn get_json<T: std.Json>(base: str, path: str) -> T needs { http.Client } fails { DaemonError, http.ClientError } {
+    let resp = http.Client.execute(http.ClientRequest.get("${base}$path"))?
+    if resp.status != 200u16 { fail status_error(resp.status) }
+    resp.json<T>()?
+}
+
+fn libraries_with(base: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { DaemonError, http.ClientError } {
+    to_items(get_json<Vec<ApiItem>>(base, "/api/libraries"))?.0
+}
+
+fn playlists_with(base: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { DaemonError, http.ClientError } {
+    to_items(get_json<Vec<ApiItem>>(base, "/api/playlists"))?.0
+}
+
+fn post_ok(base: str, path: str) -> () needs { http.Client } fails { DaemonError, http.ClientError } {
+    let resp = try { http.Client.execute(http.ClientRequest.post("${base}$path"))? } catch {
+        _ => fail .Unreachable
+    }
+    if resp.status != 200u16 && resp.status != 202u16 { fail status_error(resp.status) }
+}
+
+fn post_json<T: std.Json>(base: str, path: str) -> T needs { http.Client } fails { DaemonError, http.ClientError } {
+    let resp = try { http.Client.execute(http.ClientRequest.post("${base}$path"))? } catch {
+        _ => fail .Unreachable
+    }
+    if resp.status != 200u16 && resp.status != 202u16 { fail status_error(resp.status) }
+    resp.json<T>()?
+}
+
+fn esc(s: str) -> str {
+    jellydl.jellyfin.query_escape(s)
+}
+
+@derive(std.Json)
+pub struct ApiItem {
+    pub id: str,
+    pub name: str,
+    pub kind: str,
+    pub year: Option<u64>,
+    pub size: Option<u64>,
+    pub series: Option<str>,
+    pub season: Option<u64>,
+    pub number: Option<u64>,
+    pub added: Option<str>,
+    pub downloaded: bool,
+}
+
+@derive(std.Json)
+pub struct ApiConfig {
+    pub server: str,
+    pub root: str,
+    pub signed_in: bool,
+}
+
+@derive(std.Json)
+pub struct ApiCount {
+    pub downloaded: u64,
+}
+
+@derive(std.Json)
+pub struct ApiWatched {
+    pub watched: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct ApiJobRec {
+    pub id: u64,
+    pub label: str,
+    pub state: str,
+    pub total: u64,
+    pub done: u64,
+    pub skipped: u64,
+    pub current: str,
+    pub bytes: u64,
+    pub total_bytes: u64,
+    pub error: str,
+}
+
+@derive(std.Json)
+pub struct ApiEnqueue {
+    pub job: u64,
+    pub files: u64,
+}
+
+/// One API item as a `jellydl.jellyfin.Item` (the daemon reports the size, not the media list).
+pub fn to_item(move a: ApiItem) -> jellydl.jellyfin.Item {
+    jellydl.jellyfin.Item {
+        id: a.id.clone(),
+        name: a.name.clone(),
+        kind: a.kind.clone(),
+        year: a.year,
+        series: a.series,
+        season: a.season,
+        number: a.number,
+        album: Option.None,
+        album_artist: Option.None,
+        container: Option.None,
+        collection_type: Option.None,
+        media: if a.size is .Some(s) { Option.Some([jellydl.jellyfin.MediaSize { size: Option.Some(s) }]) } else { Option.None },
+        added: a.added,
+        series_id: Option.None,
+        group: Option.None,
+    }
+}
+
+fn to_items(list: Vec<ApiItem>) -> (Vec<jellydl.jellyfin.Item>, Vec<bool>) {
+    let out: Vec<jellydl.jellyfin.Item> = []
+    let flags: Vec<bool> = []
+    for a in list {
+        out.push(to_item(a.clone()))
+        flags.push(a.downloaded)
+    }
+    (out, flags)
+}
+
+pub fn daemon_config(base: str) -> ApiConfig needs { http.Client } fails { DaemonError, http.ClientError } {
+    get_json<ApiConfig>(base, "/api/config")?
+}
+
+pub fn downloaded_count(base: str) -> u64 needs { http.Client } fails { DaemonError, http.ClientError } {
+    get_json<ApiCount>(base, "/api/downloaded")?.downloaded
+}
+
+pub fn watched(base: str) -> Vec<str> needs { http.Client } fails { DaemonError, http.ClientError } {
+    get_json<ApiWatched>(base, "/api/watched")?.watched
+}
+
+pub fn libraries(base: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { DaemonError, http.ClientError } {
+    to_items(get_json<Vec<ApiItem>>(base, "/api/libraries")?).0
+}
+
+pub fn playlists(base: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { DaemonError, http.ClientError } {
+    to_items(get_json<Vec<ApiItem>>(base, "/api/playlists")?).0
+}
+
+pub fn search(base: str, term: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { DaemonError, http.ClientError } {
+    to_items(get_json<Vec<ApiItem>>(base, "/api/search?term=${esc(term.clone())}")?).0
+}
+
+pub fn children(base: str, parent: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { DaemonError, http.ClientError } {
+    to_items(get_json<Vec<ApiItem>>(base, "/api/children?parent=${esc(parent.clone())}")?).0
+}
+
+pub fn playlist_files(base: str, id: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { DaemonError, http.ClientError } {
+    to_items(get_json<Vec<ApiItem>>(base, "/api/playlist/${esc(id.clone())}")?).0
+}
+
+pub fn jobs(base: str) -> Vec<ApiJobRec> needs { http.Client } fails { DaemonError, http.ClientError } {
+    get_json<Vec<ApiJobRec>>(base, "/api/jobs")?
+}
+
+pub fn mark(base: str, id: str) -> () needs { http.Client } fails { DaemonError, http.ClientError } {
+    post_ok(base, "/api/mark?id=${esc(id.clone())}")?
+}
+
+pub fn unmark(base: str, id: str) -> () needs { http.Client } fails { DaemonError, http.ClientError } {
+    post_ok(base, "/api/unmark?id=${esc(id.clone())}")?
+}
+
+pub fn watch(base: str, id: str) -> () needs { http.Client } fails { DaemonError, http.ClientError } {
+    post_ok(base, "/api/watch?id=${esc(id.clone())}")?
+}
+
+pub fn unwatch(base: str, id: str) -> () needs { http.Client } fails { DaemonError, http.ClientError } {
+    post_ok(base, "/api/unwatch?id=${esc(id.clone())}")?
+}
+
+pub fn enqueue(base: str, id: str, force: bool) -> u64 needs { http.Client } fails { DaemonError, http.ClientError } {
+    post_json<ApiEnqueue>(base, "/api/download?id=${esc(id.clone())}&force=${if force { "1" } else { "0" }}")?.job
+}
+
+pub fn sync(base: str) -> u64 needs { http.Client } fails { DaemonError, http.ClientError } {
+    post_json<ApiEnqueue>(base, "/api/sync")?.job
+}
+
+/// Polls one job until it is done or errors. `on_job` reports each poll; returns true when
+/// the job finished cleanly.
+pub fn wait_job(base: str, id: u64, on_job: (ApiJobRec) -> ()) -> bool needs { http.Client, std.sys.Clock } fails { DaemonError, http.ClientError } {
+    loop {
+        let list = jobs(base.clone())?
+        for j in list {
+            if j.id == id {
+                on_job(j.clone())
+                if j.state == "done" { return true }
+                if j.state == "error" { return false }
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(500))
+    }
+}
+
+/// Enqueues one id (the daemon expands containers and playlists) and waits for the job.
+pub fn download(base: str, id: str) -> bool needs { http.Client, std.sys.Clock, std.sys.Stdio } fails { DaemonError, http.ClientError } {
+    let job = enqueue(base.clone(), id.clone(), false)?
+    wait_job(base.clone(), job, { (j: ApiJobRec) -> () => {
+        let _ = try { std.sys.Stdio.write_out("\r  ${j.current}  (${j.done}/${j.total} files)")?; true } catch { _ => false }
+    } })?
+}
+
+/// The browser catalog: every library's items, playlist rows with their files listed
+/// under them, and one header per series. The second result is the per-row downloaded
+/// flag from the daemon's ledger.
+pub fn catalog(base: str) -> (Vec<jellydl.jellyfin.Item>, Vec<bool>) needs { http.Client } fails { DaemonError, http.ClientError } {
+    let out: Vec<jellydl.jellyfin.Item> = []
+    let done: Vec<bool> = []
+    for lib in libraries_with(base.clone())? {
+        // The playlists library lists the same playlists again; they come from playlists() below.
+        if (lib.collection_type.clone() ?? "") == "playlists" {
+            continue
+        }
+        let (items, flags) = to_items(get_json<Vec<ApiItem>>(base.clone(), "/api/children?parent=${esc(lib.id.clone())}")?)
+        for i in 0..items.len() {
+            out.push(items[i].clone())
+            done.push(flags[i])
+        }
+    }
+    // Playlists are rows of their own; starting a download expands them into their files.
+    // Each playlist row carries the summed size of its files.
+    for pl in playlists_with(base.clone())? {
+        let total: u64 = 0
+        let (files, file_flags) = to_items(get_json(base.clone(), "/api/playlist/${esc(pl.id.clone())}")?)
+        for i in 0..files.len() {
+            total = total + jellydl.tui.item_size(files[i].clone())
+            // Each entry is also listed under its playlist, as a row of its own that can be marked.
+            let child = files[i].clone()
+            child.group = Option.Some(pl.id.clone())
+            out.push(child)
+            done.push(file_flags[i])
+        }
+        let row = pl.clone()
+        row.media = Option.Some([jellydl.jellyfin.MediaSize { size: Option.Some(total) }])
+        out.push(row)
+        done.push(false)
+    }
+    // One header per series: its episodes are listed under it, and the header takes the newest date added.
+    let headers: Vec<jellydl.jellyfin.Item> = []
+    for it in out.clone() {
+        if it.kind == "Episode" {
+            if it.series_id is .Some(sid) {
+                let found = false
+                let at: u64 = 0
+                for k in 0..headers.len() {
+                    if headers[k].id == sid {
+                        found = true
+                        at = k
+                    }
+                }
+                if !found {
+                    headers.push(jellydl.jellyfin.Item { id: sid.clone(), name: it.series.clone() ?? "", kind: "Series", year: Option.None, series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.None, collection_type: Option.None, media: Option.None, added: it.added.clone(), series_id: Option.Some(sid.clone()), group: Option.None })
+                } else if (it.added.clone() ?? "") > (headers[at].added.clone() ?? "") {
+                    headers[at].added = it.added.clone()
+                }
+            }
+        }
+    }
+    for h in move headers {
+        out.push(move h)
+        done.push(false)
+    }
+    (out, done)
+}
+
+// Quiet variants for the forked download worker: they swallow every failure and
+// never fail, so the worker may call them from a fork (a worker may only fail
+// with standard errors). The main-thread callers keep the failing forms.
+pub fn enqueue_quiet(base: str, id: str, force: bool) -> Option<u64> needs { http.Client } {
+    try { Option.Some(enqueue(base, id, force)?) } catch { _ => Option.None }
+}
+
+pub fn jobs_quiet(base: str) -> Vec<ApiJobRec> needs { http.Client } {
+    try { jobs(base)? } catch { _ => Vec.new<ApiJobRec>() }
+}
+
+pub fn watched_quiet(base: str) -> Vec<str> needs { http.Client } {
+    try { watched(base)? } catch { _ => Vec.new<str>() }
+}
+
+pub fn watch_quiet(base: str, id: str) -> bool needs { http.Client } {
+    try { watch(base, id)?; true } catch { _ => false }
+}
+
+pub fn unwatch_quiet(base: str, id: str) -> bool needs { http.Client } {
+    try { unwatch(base, id)?; true } catch { _ => false }
+}

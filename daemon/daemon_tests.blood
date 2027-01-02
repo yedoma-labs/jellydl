@@ -9,3 +9,24 @@ test "ping, status and shutdown have their answers" {
 test "an unknown command is named in the answer" {
     assert answer("nope", 1) == "unknown command: nope"
 }
+
+test "parse_config_line reads a tab-separated config line" {
+    match parse_config_line("config https://example.com\tuser-1\ttok\tdev-1\t/home/me/My Jellyfin\t0\t1") {
+        .Some(c) => {
+            assert c.server == "https://example.com"
+            assert c.user_id == "user-1"
+            assert c.token == "tok"
+            assert c.device_id == "dev-1"
+            assert c.root == "/home/me/My Jellyfin"
+            assert c.allow_http == false
+            assert c.allow_private == true
+        },
+        .None => assert false,
+    }
+}
+
+test "parse_config_line rejects other lines" {
+    assert parse_config_line("ping") is .None
+    assert parse_config_line("config\tonly\tthree") is .None
+    assert parse_config_line("config") is .None
+}

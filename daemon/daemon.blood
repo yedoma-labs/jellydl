@@ -17,12 +17,48 @@ pub fn answer(line: str, pid: u32) -> str {
 }
 
 /// Answers one connection and closes it. Returns false when the request was `shutdown`.
-pub fn serve_one(move client: std.os.Fd, pid: u32) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+/// Parses a `config <server>\t<user_id>\t<token>\t<device_id>\t<root>\t<allow_http>\t<allow_private>`
+/// line (tab-separated so the root may contain spaces).
+pub fn parse_config_line(line: str) -> Option<jellydl.store.Config> {
+    if !line.starts_with("config ") { return Option.None }
+    let parts: Vec<str> = line[7..line.len()].clone().split("\t")
+    if parts.len() != 7 { return Option.None }
+    Option.Some(jellydl.store.Config {
+        server: parts[0].clone(),
+        user_id: parts[1].clone(),
+        token: parts[2].clone(),
+        device_id: parts[3].clone(),
+        root: parts[4].clone(),
+        allow_http: parts[5] == "1",
+        allow_private: parts[6] == "1",
+    })
+}
+
+/// Answers one connection and closes it. Returns false when the request was `shutdown`.
+/// `config`, `clear` and `set_root` write the stored config here, so the daemon stays
+/// the only writer; the plain answers come from `answer`.
+pub fn serve_one(dir: str, move client: std.os.Fd, pid: u32) -> bool needs { std.sys.Net, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     defer std.sys.Net.close_quiet(move client)
-    let rx = std.bytes.Bytes.with_capacity(512)
-    let _ = std.sys.Net.recv_upto(client, mut rx, 512)?
+    let rx = std.bytes.Bytes.with_capacity(4096)
+    let _ = std.sys.Net.recv_upto(client, mut rx, 4096)?
     let line = rx.to_str()?.trim()
-    let reply = answer(line.clone(), pid)
+    let reply = if parse_config_line(line.clone()) is .Some(c) {
+        try { jellydl.store.save_config(dir.clone(), c)?; "saved" } catch { _ => "error" }
+    } else if line == "clear" {
+        try {
+            let c = jellydl.store.load_config(dir.clone())?
+            jellydl.store.save_config(dir.clone(), jellydl.store.Config { server: c.server.clone(), user_id: c.user_id.clone(), token: "", device_id: c.device_id.clone(), root: c.root.clone(), allow_http: c.allow_http, allow_private: c.allow_private })?
+            "cleared"
+        } catch { _ => "error" }
+    } else if line.starts_with("set_root ") {
+        try {
+            let c = jellydl.store.load_config(dir.clone())?
+            jellydl.store.save_config(dir.clone(), jellydl.store.Config { server: c.server.clone(), user_id: c.user_id.clone(), token: c.token.clone(), device_id: c.device_id.clone(), root: line[9..line.len()].clone(), allow_http: c.allow_http, allow_private: c.allow_private })?
+            "saved"
+        } catch { _ => "error" }
+    } else {
+        answer(line.clone(), pid)
+    }
     std.sys.Net.send(client, "$reply\n")?
     line != "shutdown"
 }
@@ -49,7 +85,7 @@ pub fn serve(dir: str, path: str) needs { std.sys.Net, std.sys.Fs, std.os.Libc, 
     scope {
         // The socket door runs forked: it only uses Net/Libc, so it is safe off the main
         // thread, and it flips `stop` when a client sends `shutdown`.
-        let socket_task = fork { let cell = listener_cell.share(); let flag = stop.share(); serve_socket(cell, flag); std.sync.Shared.release_mutex_with(move cell) { move v => match move v { .Some(fd) => std.sys.Net.close_quiet(move fd), .None => () } }; std.sync.Shared.release_atomic(move flag) }
+        let socket_task = fork { let cell = listener_cell.share(); let flag = stop.share(); serve_socket(dir.clone(), cell, flag); std.sync.Shared.release_mutex_with(move cell) { move v => match move v { .Some(fd) => std.sys.Net.close_quiet(move fd), .None => () } }; std.sync.Shared.release_atomic(move flag) }
         // The HTTP door runs on the calling thread, which owns the HTTP client (its TLS
         // backend is not shareable). A failed HTTP bind must not stop the socket door.
         try {
@@ -72,7 +108,7 @@ pub fn serve(dir: str, path: str) needs { std.sys.Net, std.sys.Fs, std.os.Libc, 
 }
 
 /// The Unix-socket accept loop. Sets `stop` and returns when a client sends `shutdown`.
-fn serve_socket(cell: std.sync.Shared<std.sync.Mutex<Option<std.os.Fd>>>, stop: std.sync.Shared<std.sync.Atomic<bool>>) needs { std.sys.Net, std.os.Libc } {
+fn serve_socket(dir: str, cell: std.sync.Shared<std.sync.Mutex<Option<std.os.Fd>>>, stop: std.sync.Shared<std.sync.Atomic<bool>>) needs { std.sys.Net, std.os.Libc, std.sys.Fs } {
     let listener = std.sync.Shared.with_mutex(cell, { mut slot => slot.take() }) ?? return ()
     defer std.sys.Net.close_quiet(move listener)
     let running = true
@@ -80,7 +116,7 @@ fn serve_socket(cell: std.sync.Shared<std.sync.Mutex<Option<std.os.Fd>>>, stop: 
         let client = try { std.os.unix_accept(listener)? } catch { std.os.Errno { .. } => continue }
         // A broken request ends only its own connection; the daemon keeps serving.
         running = try {
-            serve_one(move client, std.os.current_pid())?
+            serve_one(dir.clone(), move client, std.os.current_pid())?
         } catch {
             std.sys.IoError { .. } => true,
             std.Malformed { .. } => true,

@@ -1,16 +1,18 @@
 namespace jellydl.cli
 
-/// Download worker. It runs as a task next to the screen: it keeps its own marks, starts
-/// downloads when asked and reports progress through the screen's channel.
-fn worker(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds: std.sync.Channel<jellydl.tui.Command>, rx: std.sync.Channel<jellydl.tui.Msg>, waker: terminal.Waker) -> u64 needs { std.sys.Fs, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, terminal.TermWakeSys } {
+/// Download worker. It runs as a task next to the screen: it keeps its own marks,
+/// enqueues downloads in the daemon and polls the daemon's jobs for progress.
+/// The daemon owns the transfers and the ledger; cancelling stops waiting, not the
+/// transfer, which the daemon finishes and records on its own.
+fn worker(base: str, dir: str, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds: std.sync.Channel<jellydl.tui.Command>, rx: std.sync.Channel<jellydl.tui.Msg>, waker: terminal.Waker) -> u64 needs { http.Client, std.sys.Clock, terminal.TermWakeSys } {
     let out = rx.sink()
     let marks: Vec<bool> = []
     for _ in 0..items.len() {
         marks.push(false)
     }
     let count: u64 = 0
-    // Commands that arrive while a file is downloading are read by the cancel check. Those
-    // other than Cancel are parked here and handled in the loop below, in order.
+    // Commands that arrive while a job is being polled are read by the cancel check.
+    // Those other than Cancel are parked here and handled in the loop below, in order.
     let held = std.sync.Channel.new<jellydl.tui.Command>(256)
     let held_in = held.sink()
     loop {
@@ -24,83 +26,104 @@ fn worker(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds
                 marks[index] = !marks[index]
             }
         } else if cmd is .Start {
-            // Commands other than Toggle that were parked during the batch; they go back to the loop.
             let later: Vec<jellydl.tui.Command> = []
             // One pass per round: marks made during a pass join the batch without another Start.
             loop {
-            for i in 0..items.len() {
-                // Marks made while the last file downloaded take effect before the next file starts.
+                for i in 0..items.len() {
+                    // Marks made while the last job was polled take effect before the next one starts.
+                    loop {
+                        if held.try_recv() is .Ok(parked) {
+                            if parked is .Toggle { index } {
+                                if !done[index] {
+                                    marks[index] = !marks[index]
+                                }
+                            } else {
+                                later.push(parked)
+                            }
+                        } else {
+                            break ()
+                        }
+                    }
+                    if marks[i] && !done[i] {
+                        marks[i] = false
+                        let index = i
+                        let job = jellydl.daemon_client.enqueue_quiet(base.clone(), items[i].id.clone(), false) ?? 0u64
+                        let reason: u64 = if job == 0u64 {
+                            6u64
+                        } else {
+                            // Poll the job: report progress, park other commands, stop on Cancel.
+                            let cancelled = false
+                            loop {
+                                if cmds.try_recv() is .Ok(c) {
+                                    if c is .Cancel {
+                                        cancelled = true
+                                        break ()
+                                    }
+                                    let _p = held_in.try_send(c)
+                                }
+                                let polled = jellydl.daemon_client.jobs_quiet(base.clone())
+                                let open = false
+                                for j in polled {
+                                    if j.id == job {
+                                        let _ = out.try_send(jellydl.tui.Msg.Progress { index: index, done: j.done, total: j.total, at: std.time.wall_ns() })
+                                        let _w = waker.wake()
+                                        if j.state != "done" && j.state != "error" {
+                                            open = true
+                                        }
+                                    }
+                                }
+                                if !open {
+                                    break ()
+                                }
+                                std.sys.Clock.sleep(std.time.millis(500))
+                            }
+                            if cancelled {
+                                1u64
+                            } else {
+                                let final_state = ""
+                                for j in jellydl.daemon_client.jobs_quiet(base.clone()) {
+                                    if j.id == job {
+                                        final_state = j.state.clone()
+                                    }
+                                }
+                                if final_state == "done" { 0u64 } else { 6u64 }
+                            }
+                        }
+                        if reason == 0u64 {
+                            done[i] = true
+                            count = count + 1
+                            let _ = out.send(move jellydl.tui.Msg.Finished { index: index })
+                            let _w = waker.wake()
+                        } else {
+                            let _ = out.send(move jellydl.tui.Msg.Failed { index: index, reason: reason })
+                            let _w = waker.wake()
+                        }
+                    }
+                }
+                // Toggles parked during the pass apply now: a mark on an open item joins the batch,
+                // an unmark takes it back out. Other commands are handed back to the loop afterwards.
                 loop {
-                    if held.try_recv() is .Ok(parked) {
-                        if parked is .Toggle { index } {
+                    if held.try_recv() is .Ok(p) {
+                        if p is .Toggle { index } {
                             if !done[index] {
                                 marks[index] = !marks[index]
                             }
                         } else {
-                            later.push(parked)
+                            later.push(p)
                         }
                     } else {
                         break ()
                     }
                 }
-                if marks[i] && !done[i] {
-                    marks[i] = false
-                    let index = i
-                    // Reason codes for the screen: 0 ok, 1 cancelled, 3 bad range, 4 short read,
-                    // 5 no connection, 6 other, 100+N the server answered HTTP N.
-                    let reason: u64 = try {
-                        // A playlist row downloads every file of the playlist; files already in the ledger are skipped.
-                        if items[i].kind == "Playlist" {
-                            for f in jellydl.cli.expand_playlist(ctx.clone(), items[i].id.clone())? {
-                                fetch_item(ctx.clone(), f.clone(), false, { (d: u64, t: u64) -> bool => { let _ = out.try_send(jellydl.tui.Msg.Progress { index: index, done: d, total: t, at: std.time.wall_ns() }); let _w = waker.wake(); if cmds.try_recv() is .Ok(c) { if c is .Cancel { false } else { let _p = held_in.try_send(c); true } } else { true } } })?
-                            }
-                        } else {
-                            fetch_item(ctx.clone(), items[i].clone(), false, { (d: u64, t: u64) -> bool => { let _ = out.try_send(jellydl.tui.Msg.Progress { index: index, done: d, total: t, at: std.time.wall_ns() }); let _w = waker.wake(); if cmds.try_recv() is .Ok(c) { if c is .Cancel { false } else { let _p = held_in.try_send(c); true } } else { true } } })?
-                        }
-                        0u64
-                    } catch {
-                        jellydl.download.DownloadError.Cancelled => 1u64,
-                        jellydl.download.DownloadError.Status { code } => 100u64 + code,
-                        jellydl.download.DownloadError.BadRange { .. } => 3u64,
-                        jellydl.download.DownloadError.Short { .. } => 4u64,
-                        http.ClientError.Request { .. } => 5u64,
-                        _ => 6u64,
-                    }
-                    if reason == 0u64 {
-                        done[i] = true
-                        count = count + 1
-                        let _ = out.send(move jellydl.tui.Msg.Finished { index: index })
-                        let _w = waker.wake()
-                    } else {
-                        let _ = out.send(move jellydl.tui.Msg.Failed { index: index, reason: reason })
-                        let _w = waker.wake()
+                let pending = false
+                for i in 0..items.len() {
+                    if marks[i] && !done[i] {
+                        pending = true
                     }
                 }
-            }
-            // Toggles parked during the pass apply now: a mark on an open item joins the batch,
-            // an unmark takes it back out. Other commands are handed back to the loop afterwards.
-            loop {
-                if held.try_recv() is .Ok(p) {
-                    if p is .Toggle { index } {
-                        if !done[index] {
-                            marks[index] = !marks[index]
-                        }
-                    } else {
-                        later.push(p)
-                    }
-                } else {
+                if !pending {
                     break ()
                 }
-            }
-            let pending = false
-            for i in 0..items.len() {
-                if marks[i] && !done[i] {
-                    pending = true
-                }
-            }
-            if !pending {
-                break ()
-            }
             }
             for p in later {
                 let _r = held_in.try_send(p)
@@ -110,23 +133,11 @@ fn worker(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds
         } else if cmd is .Watch { index } {
             // Toggle the playlist in the sync list. The screen flips its own flag the same way.
             let key = "playlist:${items[index].id}"
-            let _saved = try {
-                let list = jellydl.store.load_watch(ctx.dir.clone())?
-                let kept: Vec<str> = []
-                let had = false
-                for w in list {
-                    if w == key {
-                        had = true
-                    } else {
-                        kept.push(w.clone())
-                    }
-                }
-                if !had {
-                    kept.push(key.clone())
-                }
-                jellydl.store.save_watch(ctx.dir.clone(), kept)?
-                true
-            } catch { _ => false }
+            let _saved = if jellydl.daemon_client.watched_quiet(base.clone()).contains(key.clone()) {
+                jellydl.daemon_client.unwatch_quiet(base.clone(), key.clone())
+            } else {
+                jellydl.daemon_client.watch_quiet(base.clone(), key.clone())
+            }
         }
     }
     std.sync.Sink.release(move out)
@@ -135,9 +146,8 @@ fn worker(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<bool>, cmds
     count
 }
 
-/// Full-screen browser. Downloads run in a worker task while the screen stays responsive.
-pub fn browse(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, done: Vec<bool>) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError, jellydl.download.DownloadError } {
-    let queued = jellydl.store.load_queue(ctx.dir.clone())?
+/// Full-screen browser. Downloads run as daemon jobs while the screen stays responsive.
+pub fn browse(dir: str, items: Vec<jellydl.jellyfin.Item>, done: Vec<bool>) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Env, std.sys.Clock, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Net, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError } {
     let cmds = std.sync.Channel.new<jellydl.tui.Command>(1024)
     let rx = std.sync.Channel.new<jellydl.tui.Msg>(1024)
     let cmd_sink = cmds.sink()
@@ -147,34 +157,20 @@ pub fn browse(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, done: Vec<bool>) -> (
     defer terminal.WakeChannel.close(move wake)
     let waker = terminal.WakeChannel.waker(wake)
     let state = jellydl.tui.State.new(items.clone(), done.clone())
-    state.server = ctx.config.server.clone()
-    state.daemon = jellydl.daemon_proto.probe(jellydl.daemon_proto.socket_path(ctx.dir.clone()))
-    state.root = ctx.config.root.clone()
+    let base = jellydl.daemon_client.base_url()
+    let daemon_config = try { jellydl.daemon_client.daemon_config(base.clone())? } catch { _ => jellydl.daemon_client.ApiConfig { server: "", root: "", signed_in: false } }
+    state.server = daemon_config.server.clone()
+    state.daemon = jellydl.daemon_proto.probe(jellydl.daemon_proto.socket_path(dir.clone()))
+    state.root = daemon_config.root.clone()
     // Playlists already in the sync list start marked as synced.
-    let watch_now: Vec<str> = try { jellydl.store.load_watch(ctx.dir.clone())? } catch { _ => Vec.new<str>() }
+    let watch_now: Vec<str> = try { jellydl.daemon_client.watched(base.clone())? } catch { _ => Vec.new<str>() }
     for i in 0..items.len() {
         if watch_now.contains("playlist:${items[i].id}") {
             state.watched[i] = true
         }
     }
     scope {
-        let t = fork { worker(ctx.clone(), items.clone(), mut done.clone(), cmds, rx, waker) }
-        // Resume what an earlier run left pending: mark those items and start them right away.
-        let restore: Vec<u64> = []
-        for i in 0..items.len() {
-            if queued.contains(items[i].id.clone()) && !state.done[i] {
-                state.marked[i] = true
-                restore.push(i)
-            }
-        }
-        if restore.len() > 0 {
-            jellydl.tui.State.begin_batch(mut state)
-            for i in restore {
-                let _ = cmd_sink.send(move jellydl.tui.Command.Toggle { index: i })
-            }
-            state.running = true
-            let _ = cmd_sink.send(move jellydl.tui.Command.Start)
-        }
+        let t = fork { worker(base.clone(), dir.clone(), items.clone(), mut done.clone(), cmds, rx, waker) }
         let _code = tui.run(
             mut rt, mut state, config, wake, rx,
             { mut s, mut v => jellydl.tui.draw(s, mut v) },
@@ -183,37 +179,23 @@ pub fn browse(ctx: Ctx, items: Vec<jellydl.jellyfin.Item>, done: Vec<bool>) -> (
         )
         std.sync.Sink.release(move cmd_sink)
         // A download folder changed on the settings page is saved with the config.
-        if state.root != ctx.config.root {
-            let cfg = ctx.config.clone()
-            cfg.root = state.root.clone()
-            let _root_saved = try { jellydl.store.save_config(ctx.dir.clone(), cfg)?; true } catch { _ => false }
+        if state.root != daemon_config.root {
+            let _root_saved = try { jellydl.daemon_proto.ask(jellydl.daemon_proto.socket_path(dir.clone()), "set_root ${state.root.clone()}")? == "saved"; true } catch { _ => false }
             if !_root_saved {
                 std.sys.Stdio.eprintln("jellydl: could not save the download folder")
             }
         }
         // Signing out comes last: it clears the token, and the settings above must not write it back.
         if state.sign_out {
-            let _signed = try { jellydl.cli.logout(ctx.dir.clone())?; true } catch { _ => false }
+            let _signed = try { jellydl.cli.logout(dir.clone())?; true } catch { _ => false }
             if !_signed {
                 std.sys.Stdio.eprintln("jellydl: the sign-out failed; run jellydl logout to try again")
             }
         }
-        // Save what is still pending, so the next start can resume it (an empty list clears it).
-        let pending: Vec<str> = []
-        for i in 0..items.len() {
-            if state.marked[i] && !state.done[i] {
-                pending.push(items[i].id.clone())
-            }
-        }
-        // A failed save is reported but does not block quitting.
-        let _saved = try { jellydl.store.save_queue(ctx.dir.clone(), pending)?; true } catch { _ => false }
-        if !_saved {
-            std.sys.Stdio.eprintln("jellydl: could not save the pending downloads; they will not resume")
-        }
-        // q while a file is downloading: do not wait for the transfer. The partial .part file
-        // stays on disk and the next run resumes it; the ledger only records finished files.
+        // q while a job is running: do not wait for the daemon. The job continues in the
+        // daemon and is recorded when it finishes; the screen reports the current state.
         if state.running {
-            std.sys.Stdio.eprintln("jellydl: stopped. The running download keeps its partial file and resumes on the next run")
+            std.sys.Stdio.eprintln("jellydl: stopped. The running downloads continue in the daemon and finish on their own")
             std.os.exit(0)
             // Not reached: exit ends the process. Consumes the task on this path as well.
             let _count = std.tasks.Task.join_ok(move t)
