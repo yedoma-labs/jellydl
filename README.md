@@ -25,15 +25,20 @@ Run `jellydl` with an unknown command to see all commands.
 
 ## Daemons and interfaces
 
-There is one daemon process, `jellydl daemon`, with two doors. It runs in the foreground; start it in a terminal you keep open, or in the background:
+The daemon is a separate `jellydl-daemon` binary, the only process that talks to
+Jellyfin and writes the stored files (`config`, `ledger`, `watch`, pending
+`jobs`). The CLI, the TUI and the MCP server are thin clients: every command
+except the explicit probes auto-starts a daemon of the current version when none
+answers, so most of the time you never start it by hand. You can also run it
+yourself — in the foreground, in the background, or as a service (see
+`scripts/systemd` and `scripts/launchd`):
 
 ```sh
-jellydl daemon                              # foreground
-jellydl daemon &                            # background in the current shell
-nohup jellydl daemon >/tmp/jellydl-daemon.log 2>&1 &   # background, surviving the terminal
+jellydl daemon                              # start a daemon (or restart a stale one)
+nohup jellydl-daemon >/tmp/jellydl-daemon.log 2>&1 &   # background, surviving the terminal
 ```
 
-The daemon is read-only over its network doors: downloads, `mark`/`unmark`, login and shutdown stay on the CLI and the Unix socket. The socket door also owns stopping it.
+On startup the daemon prints the socket path and the web-interface URL.
 
 ### Unix socket (owner only)
 
@@ -45,11 +50,17 @@ jellydl ask status     # running version=… pid=…
 jellydl ask shutdown   # stops the daemon and removes the socket file
 ```
 
-If a daemon is already running, starting a second one fails with "cannot open its socket"; check with `jellydl ask status` first.
+Starting a second daemon fails with "cannot open its socket"; check with
+`jellydl ask status` first. Login and logout travel over this door, never over
+HTTP: the CLI signs in, hands the session to the daemon, and the daemon writes
+the config itself.
 
 ### HTTP web interface and JSON API
 
-The same daemon also listens on loopback only, `http://127.0.0.1:8765` (change with `JELLYDL_HTTP_PORT=9000 jellydl daemon`; an invalid value falls back to 8765). If the HTTP port is taken, the daemon keeps serving on the socket. Open the web interface in a browser, or use the read-only JSON API:
+The daemon also listens on loopback only, `http://127.0.0.1:8765` (change with
+`JELLYDL_HTTP_PORT=9000 jellydl daemon`; an invalid value falls back to 8765).
+If the HTTP port is taken, the daemon keeps serving on the socket. Open the web
+interface in a browser, or use the JSON API:
 
 ```sh
 curl http://127.0.0.1:8765/api/ping
@@ -64,9 +75,9 @@ curl http://127.0.0.1:8765/api/item/<jellyfin-id>
 curl http://127.0.0.1:8765/api/playlist/<jellyfin-id>
 ```
 
-The web interface at `/` covers the same surface in a browser: browsing libraries and series, search, playlists, the watch queue, sorting and filtering, marking/unmarking, and starting downloads. Downloads run as daemon jobs and are listed (with progress) under `Downloads`; a file is marked in the ledger only once it is complete.
+The web interface at `/` covers the same surface in a browser: browsing libraries and series, search, playlists, the watch queue, sorting and filtering, marking/unmarking, and starting downloads. Downloads run as daemon jobs and are listed (with progress) under `Downloads`; a file is marked in the ledger only once it is complete, and a job can be cancelled between files. The interface is available in German, English, Russian, Spanish, Chinese and Sakha; pick a language and a light/dark theme in Settings, or leave the language on "Automatic" to follow the browser/system language.
 
-Writes go to `POST` endpoints (parameters in the query string, no body). `POST /api/download?id=…` enqueues a file, a container (series, album, library) or a whole playlist and answers `202` with the job id; `POST /api/sync` enqueues everything on the watch list; `POST /api/mark` and `POST /api/unmark` change the ledger; `POST /api/watch` and `POST /api/unwatch` change the watch list. `GET /api/jobs` lists queued, running and finished jobs, and `GET /api/children?parent=…` lists one level of a library or series. Reads other than `ping`/`status` answer `401` when no session is stored (run `jellydl login` first) and `502` when Jellyfin cannot be reached. There is no HTTP endpoint to shut the daemon down.
+Writes go to `POST` endpoints (parameters in the query string, no body). `POST /api/download?id=…` enqueues a file, a container (series, album, library) or a whole playlist and answers `202` with the job id; add `&force=1` to re-download files that are already recorded. `POST /api/sync` enqueues everything on the watch list; `POST /api/mark` and `POST /api/unmark` change the ledger; `POST /api/watch` and `POST /api/unwatch` change the watch list; `POST /api/cancel?id=…` cancels a queued or running job. `GET /api/jobs` lists queued, running and finished jobs, and `GET /api/children?parent=…` lists one level of a library or series. Reads other than `ping`/`status` answer `401` when no session is stored (run `jellydl login` first) and `502` when Jellyfin cannot be reached. There is no HTTP endpoint to shut the daemon down.
 
 ### MCP server
 
@@ -76,7 +87,7 @@ Writes go to `POST` endpoints (parameters in the query string, no body). `POST /
 { "mcpServers": { "jellydl": { "command": "jellydl", "args": ["mcp"] } } }
 ```
 
-Its tools are read-only and delegate to the running daemon where they can (`jellydl_status`, `jellydl_ping`), reading local config, ledger and watch list otherwise (`jellydl_config`, `jellydl_downloaded`, `jellydl_watched`) and querying Jellyfin through the stored session (`jellydl_libraries`, `jellydl_playlists`, `jellydl_search`, `jellydl_item`, `jellydl_playlist`). Start `jellydl daemon` first if you want the status/ping tools to answer; without a daemon they report an error instead of failing the server.
+Its tools are read-only and delegate to the daemon: `jellydl_status` and `jellydl_ping` go over the Unix socket, everything else (`jellydl_config`, `jellydl_downloaded`, `jellydl_watched`, `jellydl_libraries`, `jellydl_playlists`, `jellydl_search`, `jellydl_item`, `jellydl_playlist`) over the HTTP API. There is no download, mark/unmark or shutdown tool by design. Without a daemon the tools report an error instead of failing the server.
 
 ## Layout
 
@@ -92,6 +103,8 @@ The root folder is set by `root=` in `~/.config/jellydl/config`.
 
 - `~/.config/jellydl/config`: server, user ID, token (mode 0600), root folder. The password is never stored.
 - `~/.config/jellydl/ledger`: downloaded items, per server.
+- `~/.config/jellydl/watch`: container ids queued for `jellydl sync`.
+- `~/.config/jellydl/jobs`: pending daemon download jobs, restored after a restart.
 - Unfinished files are kept as `<file>.part` next to the target and are resumed on the next run.
 
 ## Demo

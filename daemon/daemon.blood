@@ -67,7 +67,15 @@ pub fn serve_one(dir: str, move client: std.os.Fd, pid: u32) -> bool needs { std
 /// forked beside the HTTP adapter (web interface and JSON API, on loopback only); a failed
 /// HTTP bind does not stop the socket door. A socket left over from a run that ended
 /// badly is replaced.
+/// Creates `dir` and any missing parents. Existing directories are fine;
+/// a failure surfaces later when the socket is bound. Mode 0700 is set by
+/// `make_dir_all` on creation, so the config dir stays private.
+fn ensure_dir(dir: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.make_dir_all(dir.clone())?; true } catch { std.sys.IoError { .. } => false }
+}
+
 pub fn serve(dir: str, path: str) needs { std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Clock, std.tasks.Tasks, http.Client, http.Tls, std.sys.Poll, http.HostLookup, std.sys.Stdio } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+    ensure_dir(dir.clone())
     // No leftover socket is fine: the listener below fails if the path is still in use.
     try {
         std.sys.Fs.remove(path.clone())?
