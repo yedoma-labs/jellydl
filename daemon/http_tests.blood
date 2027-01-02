@@ -32,3 +32,23 @@ test "route_reply defers the JSON API and rejects non-GET and unknown paths" {
     assert route_reply("PUT", "/api/download?id=x", 1) is .Some((405u16, _, _))
     assert route_reply("GET", "/nope", 1) is .Some((404u16, _, _))
 }
+
+test "route_reply defers every frozen API endpoint" {
+    // The frozen contract in docs/architecture-daemon-split.md: these paths
+    // must reach api_reply on GET (reads) and POST (writes), never 404/405.
+    let reads = ["/api/config", "/api/downloaded", "/api/watched", "/api/libraries", "/api/playlists", "/api/search?term=x", "/api/item/1", "/api/playlist/1", "/api/children?parent=1", "/api/jobs"]
+    for path in reads { assert route_reply("GET", path, 1) == .None }
+    let writes = ["/api/download?id=1", "/api/sync", "/api/mark?id=1", "/api/unmark?id=1", "/api/watch?id=1", "/api/unwatch?id=1"]
+    for path in writes { assert route_reply("POST", path, 1) == .None }
+    // GET on a write-only shape and POST on a read-only shape still reach the API.
+    assert route_reply("GET", "/api/download?id=1", 1) == .None
+    assert route_reply("POST", "/api/libraries", 1) == .None
+}
+
+test "route_reply rejects other methods on API paths" {
+    assert route_reply("DELETE", "/api/libraries", 1) is .Some((405u16, _, _))
+    assert route_reply("DELETE", "/api/download?id=1", 1) is .Some((405u16, _, _))
+    assert route_reply("DELETE", "/api/ping", 1) is .Some((405u16, _, _))
+    assert route_reply("PUT", "/", 1) is .Some((405u16, _, _))
+    assert route_reply("GET", "/api", 1) is .Some((404u16, _, _))
+}
