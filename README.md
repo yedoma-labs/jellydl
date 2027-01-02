@@ -105,6 +105,7 @@ The root folder is set by `root=` in `~/.config/jellydl/config`.
 - `~/.config/jellydl/ledger`: downloaded items, per server.
 - `~/.config/jellydl/watch`: container ids queued for `jellydl sync`.
 - `~/.config/jellydl/jobs`: pending daemon download jobs, restored after a restart.
+- `~/.config/jellydl/queue`: pending downloads saved by versions before the daemon split. The daemon expands them into a job on first start (already-downloaded files are skipped via the ledger) and removes the file; ids that cannot be expanded stay until the next start.
 - Unfinished files are kept as `<file>.part` next to the target and are resumed on the next run.
 
 ## Demo

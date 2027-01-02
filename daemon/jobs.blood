@@ -74,6 +74,65 @@ pub fn restore_pending(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<JobRe
     }
 }
 
+/// One-time migration of the pre-daemon `$dir/queue` file: one item id per
+/// line, the ids the old TUI had marked but not finished when it quit. Each id
+/// is expanded into downloadable files exactly like the HTTP `/api/download`
+/// endpoint (files as themselves, playlists via their entries, other
+/// containers via their children) and enqueued as one job; already-downloaded
+/// files are skipped via the ledger and partial files resume via `Range`.
+/// Ids already pending in a restored job are skipped, ids that cannot be
+/// expanded stay in the file for the next start, and a missing session leaves
+/// the file untouched. Returns how many files were enqueued.
+pub fn migrate_legacy_queue(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>) -> u64 needs { std.sys.Fs, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } {
+    let wanted: Vec<str> = []
+    try {
+        for line in jellydl.store.read_or_empty("$dir/queue")?.lines() {
+            let t = line.trim()
+            if !t.is_empty() { wanted.push(t.clone()) }
+        }
+    } catch { _ => return 0 }
+    if wanted.is_empty() { return 0 }
+    let config = try { jellydl.store.load_config(dir.clone())? } catch { _ => return 0 }
+    if config.token.is_empty() { return 0 }
+    let session = jellydl.jellyfin.Session { base: config.server.clone(), token: config.token.clone(), user_id: config.user_id.clone() }
+    let files: Vec<str> = []
+    let failed: Vec<str> = []
+    for want in wanted {
+        let pending = std.sync.Shared.with_mutex(store, { jobs => {
+            for j in jobs {
+                if j.state == "queued" || j.state == "running" {
+                    for x in j.ids { if x == want { return true } }
+                }
+            }
+            false
+        } })
+        if pending { continue }
+        try {
+            let item = jellydl.jellyfin.item(session.clone(), config.device_id.clone(), want.clone())?
+            if jellydl.jellyfin.is_file_item(item.kind.clone()) {
+                files.push(item.id.clone())
+            } else if item.kind == "Playlist" {
+                for entry in jellydl.jellyfin.playlist_items(session.clone(), config.device_id.clone(), want.clone())?.items {
+                    if jellydl.jellyfin.is_file_item(entry.kind.clone()) { files.push(entry.id.clone()) }
+                }
+            } else {
+                for entry in jellydl.jellyfin.children(session.clone(), config.device_id.clone(), want.clone(), jellydl.jellyfin.DOWNLOAD_TYPES, "")?.items {
+                    files.push(entry.id.clone())
+                }
+            }
+        } catch { _ => failed.push(want.clone()) }
+    }
+    if !files.is_empty() {
+        enqueue(dir.clone(), store, "resumed from previous version", files, false)
+    }
+    if failed.is_empty() {
+        let _ = try { std.sys.Fs.remove("$dir/queue")?; true } catch { std.sys.IoError { .. } => false }
+    } else {
+        let _ = try { jellydl.store.write_private(dir.clone(), "queue", "${std.text.join(failed, "\n")}\n")?; true } catch { std.sys.IoError { .. } => false }
+    }
+    files.len()
+}
+
 /// The queue as JSON, newest first, for `GET /api/jobs`.
 pub fn jobs_json(store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>) -> str {
     std.sync.Shared.with_mutex(store, { jobs => {

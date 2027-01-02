@@ -88,6 +88,11 @@ pub fn serve(dir: str, path: str) needs { std.sys.Net, std.sys.Fs, std.os.Libc, 
     let stop = std.sync.Shared.new_atomic(false)
     let jobs = jellydl.daemon.jobs.new_store()
     try { jellydl.daemon.jobs.restore_pending(dir.clone(), jobs)? } catch { _ => () }
+    // Take over pending downloads the old TUI saved in $dir/queue, if any.
+    let migrated = jellydl.daemon.jobs.migrate_legacy_queue(dir.clone(), jobs)
+    if migrated > 0 {
+        let _ = try { std.sys.Stdio.write_out("jellydl daemon: resumed ${migrated} pending downloads from the previous version\n")?; true } catch { _ => false }
+    }
     // The listener is a linear Fd, so it travels into the fork through a Shared mutex.
     let listener_cell = std.sync.Shared.new_mutex(Option.Some(move listener))
     scope {

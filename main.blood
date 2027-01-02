@@ -64,14 +64,19 @@ fn trace(msg: str) needs { std.sys.Env, std.sys.Stdio } {
     }
 }
 
-/// Loads the catalog through the daemon, returning None on any failure. The fork
-/// that loads it while the intro plays may only fail with standard errors, so the
-/// daemon client's error is swallowed here.
-fn load_catalog(base: str) -> Option<(Vec<jellydl.jellyfin.Item>, Vec<bool>)> needs { http.Client } {
+/// Loads the catalog through the daemon. Returns the catalog, or the reason it
+/// could not be loaded. The fork that loads it while the intro plays may only
+/// fail with standard errors, so the daemon client's error is mapped to a
+/// message here instead of failing the task.
+fn load_catalog(base: str) -> (Option<(Vec<jellydl.jellyfin.Item>, Vec<bool>)>, Option<str>) needs { http.Client } {
     try {
-        Option.Some(jellydl.daemon_client.catalog(base)?)
+        (Option.Some(jellydl.daemon_client.catalog(base)?), Option.None)
     } catch {
-        _ => Option.None
+        jellydl.daemon_client.DaemonError.Unreachable => (Option.None, Option.Some("the daemon stopped answering on the web interface; start it with: jellydl daemon"))
+        jellydl.daemon_client.DaemonError.NotSignedIn => (Option.None, Option.Some("the daemon has no stored session; run: jellydl login <server-url> <user>"))
+        jellydl.daemon_client.DaemonError.BadResponse => (Option.None, Option.Some("the daemon answered unexpectedly; Jellyfin may be down or the session may have expired"))
+        http.ClientError.Request { url, .. } => (Option.None, Option.Some("no connection to $url; check that the daemon is running"))
+        http.ClientError.Response { .. } => (Option.None, Option.Some("the daemon's answer could not be read"))
     }
 }
 
@@ -91,7 +96,7 @@ fn run(args: Vec<str>, home: str, dir: str) needs { std.sys.Env, std.sys.Fs, std
         trace("requesting the catalog from the daemon")
         // The catalog loads in the background while the animation plays, for as long as it takes.
         let result = scope {
-            // None means the catalog could not be loaded; the reason is printed after the animation ends.
+            // A None catalog means it could not be loaded; the reason is printed after the animation ends.
             let loader = fork { load_catalog(base.clone()) }
             let rows = jellydl.cli.logo_rows()
             let tick: u64 = 0
@@ -112,11 +117,14 @@ fn run(args: Vec<str>, home: str, dir: str) needs { std.sys.Env, std.sys.Fs, std
             }
             std.tasks.Task.join_ok(move loader)
         }
-        if result is .None {
-            report_action("the catalog could not be loaded. Check the server address and your network, then start again")
+        let (loaded, reason) = result
+        if loaded is .None {
+            let why = reason ?? "the catalog could not be loaded"
+            trace("catalog load failed: $why")
+            report_action("$why. Check the server address and your network, then start again")
             return ()
         }
-        let (items, done) = result ?? (Vec.new<jellydl.jellyfin.Item>(), Vec.new<bool>())
+        let (items, done) = loaded ?? (Vec.new<jellydl.jellyfin.Item>(), Vec.new<bool>())
         trace("catalog received: ${items.len()} items")
         trace("starting the terminal browser")
         jellydl.cli.browse(dir.clone(), items, done)?
