@@ -1,0 +1,20 @@
+[Unit]
+Description=jellydl daemon (Jellyfin downloads, HTTP API and web interface)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/jellydl-daemon
+Environment=JELLYDL_HTTP_PORT=8765
+# The daemon only ever binds 127.0.0.1; keep it that way.
+Environment=HOME=%h
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=%h/.config/jellydl %h/.local/share/jellydl
+
+[Install]
+WantedBy=multi-user.target

@@ -110,7 +110,26 @@ Built with [Blood](https://github.com/anomalyco/blood). Dependencies are pinned 
 ```sh
 blood check && blood test
 blood build jellydl.main -o jellydl
+blood build jellydl.daemon.main -o jellydl-daemon
 ```
+
+### Hot-reload development
+
+Blood has no `--watch`, so `scripts/dev-supervisor.sh` provides it: it watches the
+workspace sources, rebuilds `jellydl-daemon` on change, asks the running daemon to
+shut down and starts the new binary. Pending jobs are persisted and partial files
+resume, so a reload mid-download loses nothing.
+
+```sh
+scripts/dev-supervisor.sh --port 8765
+```
+
+### Running the daemon as a service
+
+`scripts/systemd/jellydl-daemon.service` (Linux) and
+`scripts/launchd/com.yedoma-labs.jellydl-daemon.plist` (macOS) start `jellydl-daemon`
+automatically and restart it on failure. Adjust the binary path and
+`JELLYDL_HTTP_PORT` to your setup.
 
 ## License
 
