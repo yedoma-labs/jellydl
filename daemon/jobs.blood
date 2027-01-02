@@ -7,7 +7,8 @@
 /// files resume via HTTP `Range`. Completed history stays in memory only.
 namespace jellydl.daemon.jobs
 
-/// One job in the queue. `state` is "queued", "running", "done" or "error".
+/// One job in the queue. `state` is "queued", "running", "done", "error" or "cancelled".
+/// `cancelled` is set by `cancel` and honoured between files by `run_next`.
 pub struct JobRec {
     pub id: u64,
     pub label: str,
@@ -20,6 +21,7 @@ pub struct JobRec {
     pub total_bytes: u64,
     pub error: str,
     pub force: bool,
+    pub cancelled: bool,
     pub ids: Vec<str>,
 }
 
@@ -36,7 +38,7 @@ pub fn enqueue(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>, la
         for j in jobs { if j.id >= next { next = j.id + 1 } }
         next
     } })
-    std.sync.Shared.with_mutex(store, { mut jobs => jobs.push(JobRec { id: id, label: label.clone(), state: "queued", total: ids.len(), done: 0, skipped: 0, current: "", bytes: 0, total_bytes: 0, error: "", force: force, ids: ids.clone() }) })
+    std.sync.Shared.with_mutex(store, { mut jobs => jobs.push(JobRec { id: id, label: label.clone(), state: "queued", total: ids.len(), done: 0, skipped: 0, current: "", bytes: 0, total_bytes: 0, error: "", force: force, cancelled: false, ids: ids.clone() }) })
     let _ = try { save_pending(dir.clone(), store)?; true } catch { _ => false }
     id
 }
@@ -68,7 +70,7 @@ pub fn restore_pending(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<JobRe
         let ids: Vec<str> = []
         for x in parts[3].split(",") { if !x.trim().is_empty() { ids.push(x.trim().clone()) } }
         if ids.is_empty() { continue }
-        std.sync.Shared.with_mutex(store, { mut jobs => jobs.push(JobRec { id: id, label: parts[1].clone(), state: "queued", total: ids.len(), done: 0, skipped: 0, current: "", bytes: 0, total_bytes: 0, error: "", force: parts[2].trim() == "1", ids: ids }) })
+        std.sync.Shared.with_mutex(store, { mut jobs => jobs.push(JobRec { id: id, label: parts[1].clone(), state: "queued", total: ids.len(), done: 0, skipped: 0, current: "", bytes: 0, total_bytes: 0, error: "", force: parts[2].trim() == "1", cancelled: false, ids: ids }) })
     }
 }
 
@@ -85,6 +87,20 @@ pub fn jobs_json(store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>) -> str {
         }
         out.push("]")
         out
+    } })
+}
+
+/// Marks a queued or running job cancelled. `run_next` stops it between files;
+/// a finished job cannot be cancelled. Returns false when there is no such job.
+pub fn cancel(store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>, id: u64) -> bool {
+    std.sync.Shared.with_mutex(store, { mut jobs => {
+        for j in mut jobs {
+            if j.id == id && (j.state == "queued" || j.state == "running") {
+                j.cancelled = true
+                return true
+            }
+        }
+        false
     } })
 }
 
@@ -156,6 +172,15 @@ pub fn run_next(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>) n
     } })
     let failed = false
     for file_id in ids {
+        let cancelled_now = std.sync.Shared.with_mutex(store, { jobs => {
+            for j in jobs { if j.id == id { return j.cancelled } }
+            false
+        } })
+        if cancelled_now {
+            set_job(store, id, { mut j => j.state = "cancelled"; j.current = "" })
+            let _ = try { save_pending(dir.clone(), store)?; true } catch { _ => false }
+            return
+        }
         let item = try { jellydl.jellyfin.item(session.clone(), config.device_id.clone(), file_id.clone())? } catch { _ => { failed = true; set_job(store, id, { mut j => j.error = "the server did not answer for ${file_id}" }); continue } }
         set_job(store, id, { mut j => j.current = item.name.clone() })
         let downloaded = try {
