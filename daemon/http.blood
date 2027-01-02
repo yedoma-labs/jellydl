@@ -6,6 +6,8 @@ namespace jellydl.daemon.http
 
 /// Default HTTP port; override with `JELLYDL_HTTP_PORT`.
 /// A JSON string literal for `s`: quotes, backslashes and control characters are escaped.
+const HEX: [str; 16] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+
 pub fn json_escape(s: str) -> str {
     let b = std.text.Builder.with_capacity(s.len() + 2)
     b.push_str("\"")
@@ -20,6 +22,10 @@ pub fn json_escape(s: str) -> str {
             b.push_str("\\r")
         } else if c == 9 {
             b.push_str("\\t")
+        } else if c < 32 {
+            b.push_str("\\u00")
+            b.push_str(HEX[(c >> 4).to_u64()])
+            b.push_str(HEX[(c & 15).to_u64()])
         } else {
             b.push_str(sub(s.clone(), i, i + 1))
         }
@@ -696,11 +702,31 @@ fn reason(status: u16) -> str {
 }
 
 /// Answers one HTTP connection and closes it. A broken request ends only its own connection.
-fn serve_http_one(move client: std.os.Fd, dir: str, pid: u32, store: std.sync.Shared<std.sync.Mutex<Vec<jellydl.daemon.jobs.JobRec>>>) needs { std.sys.Net, std.sys.Fs, http.Client } {
-    defer std.sys.Net.close_quiet(move client)
+/// Reads one HTTP request: accumulates chunks until the header terminator
+/// (`\r\n\r\n`) arrives, the 16 KiB cap is hit, or the deadline passes.
+/// Non-blocking, so a client that connects and sends nothing cannot wedge
+/// the accept loop, and split TCP segments are reassembled.
+fn read_request(client: std.os.Fd) -> str needs { std.sys.Net, std.os.Libc, std.sys.Clock } {
+    let _ = try { std.os.fcntl_nonblocking(client.borrow().raw_fd(), true)?; true } catch { std.os.Errno { .. } => false }
+    let deadline = std.sys.Clock.now() + 3_000_000_000u64
+    let request = ""
     let rx = std.bytes.Bytes.with_capacity(8192)
-    let _ = try { std.sys.Net.recv_upto(client, mut rx, 8192)? } catch { _ => return () }
-    let request = try { rx.to_str()? } catch { _ => return () }
+    while request.len() < 16384 && !request.contains("\r\n\r\n") {
+        if std.sys.Clock.now() > deadline { break }
+        let got = try { std.sys.Net.recv_upto(client, mut rx, 8192)? } catch { _ => 0u64 }
+        if got == 0 {
+            std.time.sleep(std.time.millis(20))
+            continue
+        }
+        request = "$request${try { rx.to_str()? } catch { _ => break }}"
+        rx.clear()
+    }
+    request
+}
+
+fn serve_http_one(move client: std.os.Fd, dir: str, pid: u32, store: std.sync.Shared<std.sync.Mutex<Vec<jellydl.daemon.jobs.JobRec>>>) needs { std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    defer std.sys.Net.close_quiet(move client)
+    let request = read_request(client)
     let first = if request.lines().is_empty() { "" } else { request.lines()[0] }
     let parts = first.split(" ")
     if parts.len() < 2 {
@@ -719,13 +745,69 @@ fn serve_http_one(move client: std.os.Fd, dir: str, pid: u32, store: std.sync.Sh
 /// Serves the HTTP adapter on loopback until `stop` is set (by the socket loop on `shutdown`).
 /// Runs on the calling thread, which owns the HTTP client; it polls the listener with a short
 /// sleep instead of blocking in `accept`, so the flag is honoured promptly.
-pub fn serve_http(dir: str, port: u16, stop: std.sync.Shared<std.sync.Atomic<bool>>, store: std.sync.Shared<std.sync.Mutex<Vec<jellydl.daemon.jobs.JobRec>>>) needs { std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, http.Tls, std.sys.Poll, http.HostLookup } fails { std.os.Errno } {
+/// Loads the legacy `$dir/queue` file (pre-daemon TUI pending downloads) as
+/// migration state `(remaining, files, failed, idle)`, or None when there is
+/// nothing to migrate. Migration runs in small batches inside `serve_http`
+/// so a queue of hundreds of ids cannot block the first requests.
+fn legacy_queue(dir: str) -> Option<(Vec<str>, Vec<str>, Vec<str>, u64)> needs { std.sys.Fs } {
+    let wanted: Vec<str> = []
+    try {
+        for line in jellydl.store.read_or_empty("${dir}/queue")?.lines() {
+            let t = line.trim()
+            if !t.is_empty() { wanted.push(t.clone()) }
+        }
+    } catch { _ => return Option.None }
+    if wanted.is_empty() { Option.None } else { Option.Some((wanted, Vec.new<str>(), Vec.new<str>(), 0u64)) }
+}
+
+/// Processes at most eight legacy queue ids, then returns the next migration
+/// state (None when finished). Without a stored session the session is only
+/// re-checked every 20th pass, so a logged-out daemon does not hammer the
+/// config file; failed ids are written back to `$dir/queue` when finished.
+fn step_migration(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<jellydl.daemon.jobs.JobRec>>>, state: Option<(Vec<str>, Vec<str>, Vec<str>, u64)>) -> Option<(Vec<str>, Vec<str>, Vec<str>, u64)> needs { std.sys.Fs, std.sys.Stdio, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } {
+    let .Some((remaining, files, failed, idle)) = state else { return Option.None }
+    let remaining = remaining.clone()
+    let files = files.clone()
+    let failed = failed.clone()
+    if idle < 20 { return Option.Some((remaining, files, failed, idle + 1)) }
+    let batch: Vec<str> = []
+    let rest: Vec<str> = []
+    let i: u64 = 0
+    for want in remaining {
+        if i < 8 { batch.push(want.clone()) } else { rest.push(want.clone()) }
+        i = i + 1
+    }
+    let (found, bad, had_session) = jellydl.daemon.jobs.migrate_batch(dir.clone(), batch, store)
+    if !had_session { return Option.Some((remaining, files, failed, 0)) }
+    let files2 = files.clone()
+    for f in found { files2.push(f.clone()) }
+    let failed2 = failed.clone()
+    for f in bad { failed2.push(f.clone()) }
+    if rest.is_empty() {
+        if !files2.is_empty() {
+            jellydl.daemon.jobs.enqueue(dir.clone(), store, "resumed from previous version", files2, false)
+            let _ = try { std.sys.Stdio.write_out("jellydl daemon: resumed ${files2.len()} pending downloads from the previous version\n")?; true } catch { _ => false }
+        }
+        if failed2.is_empty() {
+            let _ = try { std.sys.Fs.remove("${dir}/queue")?; true } catch { std.sys.IoError { .. } => false }
+        } else {
+            let _ = try { jellydl.store.write_private(dir.clone(), "queue", "${std.text.join(failed2, "\n")}\n")?; true } catch { std.sys.IoError { .. } => false }
+        }
+        return Option.None
+    }
+    Option.Some((rest, files2, failed2, 0))
+}
+
+pub fn serve_http(dir: str, port: u16, stop: std.sync.Shared<std.sync.Atomic<bool>>, store: std.sync.Shared<std.sync.Mutex<Vec<jellydl.daemon.jobs.JobRec>>>) needs { std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio, http.Client, http.Tls, std.sys.Poll, http.HostLookup } fails { std.os.Errno } {
     let listener = std.os.tcp_listen(http.LOOPBACK, port, 8)?
     // The accept below must actually be non-blocking, or the stop flag is never re-checked.
     let _ = try { std.os.fcntl_nonblocking(listener.borrow().raw_fd(), true)? } catch { std.os.Errno { .. } => () }
     defer std.sys.Net.close_quiet(move listener)
+    let migration = legacy_queue(dir.clone())
     loop {
         if stop.with({ a => std.sync.Atomic.load(a, .Acquire) }) { break }
+        // Legacy queue migration advances in small batches between accepts.
+        migration = step_migration(dir.clone(), store, migration)
         // One file of a queued download runs here, between accepts, on the
         // thread that owns the HTTP client. A job error must not stop serving.
         let _ = try { jellydl.daemon.jobs.run_next(dir.clone(), store)?; true } catch { _ => false }

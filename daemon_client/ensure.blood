@@ -14,7 +14,7 @@ fn reply_version(reply: str) -> str {
 }
 
 /// Whether a daemon of the current version answers on the socket.
-fn current(sock: str) -> bool needs { std.sys.Net, std.os.Libc } {
+fn current(sock: str) -> bool needs { std.sys.Net, std.os.Libc, std.sys.Clock } {
     try {
         reply_version(jellydl.daemon_proto.ask(sock.clone(), "status")?) == jellydl.daemon_proto.VERSION
     } catch {

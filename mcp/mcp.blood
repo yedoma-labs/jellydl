@@ -114,7 +114,7 @@ fn item_line(item: jellydl.jellyfin.Item, downloaded: bool) -> str {
 /// function never fails, so the server keeps serving. Every tool except status and ping
 /// delegates to the daemon over its HTTP API: the daemon is the only one that talks to
 /// Jellyfin and owns the stored files. `dir` is kept for the socket tools' caller.
-fn run_tool(name: str, line: str, dir: str, socket: str) -> (str, bool) needs { std.sys.Net, std.os.Libc, http.Client, std.sys.Env } {
+fn run_tool(name: str, line: str, dir: str, socket: str) -> (str, bool) needs { std.sys.Net, std.os.Libc, std.sys.Clock, http.Client, std.sys.Env } {
     if name == "jellydl_status" || name == "jellydl_ping" {
         let command = if name == "jellydl_status" { "status" } else { "ping" }
         let reply = try { jellydl.daemon_proto.ask(socket.clone(), command)? } catch { _ => "" }
@@ -219,7 +219,7 @@ pub fn respond(line: str) -> str {
 
 /// Answers one message. A tool call asks the daemon; without a daemon, or without a stored
 /// session, the tool reports an error instead of failing the server.
-pub fn handle(line: str, dir: str, socket: str) -> str needs { std.sys.Net, std.os.Libc, http.Client, std.sys.Env } {
+pub fn handle(line: str, dir: str, socket: str) -> str needs { std.sys.Net, std.os.Libc, std.sys.Clock, http.Client, std.sys.Env } {
     let method = unquote(raw_field(line.clone(), "method"))
     if method != "tools/call" {
         return respond(line)
@@ -231,7 +231,7 @@ pub fn handle(line: str, dir: str, socket: str) -> str needs { std.sys.Net, std.
 }
 
 /// Reads messages from stdin until it closes and writes each answer as one line.
-pub fn serve(socket: str, dir: str) needs { std.sys.Stdio, std.sys.Net, std.os.Libc, http.Client, std.sys.Env } fails { std.sys.IoError, std.io.TooLong, std.Malformed } {
+pub fn serve(socket: str, dir: str) needs { std.sys.Stdio, std.sys.Net, std.os.Libc, std.sys.Clock, http.Client, std.sys.Env } fails { std.sys.IoError, std.io.TooLong, std.Malformed } {
     let reader = std.io.StdinLineReader.new(std.io.Options.default())
     loop {
         if reader.next_line()? is .Some(line) {
