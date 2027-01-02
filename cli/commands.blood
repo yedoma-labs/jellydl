@@ -32,38 +32,11 @@ pub fn paint(code: str, text: str) -> str needs { std.sys.Env } {
     "\u{1b}[${code}m$text\u{1b}[0m"
 }
 
-/// Overwrites the current terminal line with a progress bar.
-pub fn progress(done: u64, total: u64) needs { std.sys.Stdio, std.sys.Env } {
-    let pct = if total > 0 { done * 100 / total } else { 0 }
-    let filled = pct / 5
-    let bar = paint("36", "${"#".repeat(filled)}${" ".repeat(20 - filled)}")
-    try {
-        std.sys.Stdio.write_out("\r  [$bar] $pct%  ${done / 1048576} MiB")?
-    } catch {
-        _ => ()
-    }
-}
-
-/// Session and local state loaded from the config folder.
-pub struct Ctx {
-    pub dir: str,
-    pub config: jellydl.store.Config,
-    pub session: jellydl.jellyfin.Session,
-}
-
-pub fn load_ctx(dir: str) -> Ctx needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, AppError } {
-    let c = jellydl.store.load_config(dir)?
-    if c.token.is_empty() {
-        fail .NotLoggedIn
-    }
-    let session = jellydl.jellyfin.Session { base: c.server.clone(), token: c.token.clone(), user_id: c.user_id.clone() }
-    Ctx { dir: dir.clone(), config: c, session: session }
-}
-
-/// Logs in and stores the token. The password comes from JELLYDL_PASSWORD or stdin and is not stored.
-/// Ends the session on the server and forgets the token here. The server address and user stay.
-/// If the server does not confirm the logout, the token is still forgotten here, and the message says so.
-pub fn logout(dir: str) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client } fails { std.sys.IoError, std.Malformed, AppError } {
+/// Ends the session on the server and forgets the token here. The server address and
+/// user stay. The daemon writes the cleared config (it is the only config writer).
+/// If the server does not confirm the logout, the token is still forgotten here, and
+/// the message says so.
+pub fn logout(dir: str) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Net, std.os.Libc } fails { std.sys.IoError, std.Malformed, AppError } {
     let c = jellydl.store.load_config(dir.clone())?
     if c.token.is_empty() {
         say("not signed in")?
@@ -75,15 +48,7 @@ pub fn logout(dir: str) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client } f
     } catch {
         _ => false
     }
-    jellydl.store.save_config(dir, jellydl.store.Config {
-        server: c.server.clone(),
-        user_id: c.user_id.clone(),
-        token: "",
-        device_id: c.device_id.clone(),
-        root: c.root.clone(),
-        allow_http: c.allow_http,
-        allow_private: c.allow_private,
-    })?
+    let _ = try { jellydl.daemon_proto.ask(jellydl.daemon_proto.socket_path(dir.clone()), "clear")?; true } catch { _ => false }
     if ended {
         say("signed out: the server has ended the session")?
     } else {
@@ -91,131 +56,21 @@ pub fn logout(dir: str) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client } f
     }
 }
 
-pub fn login(dir: str, server: str, user: str, home: str, password: str) -> () needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, http.Client, std.sys.Clock } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError } {
+/// Logs in and stores the token. The password comes from JELLYDL_PASSWORD or stdin and
+/// is not stored. The daemon writes the config (it is the only config writer).
+pub fn login(dir: str, server: str, user: str, home: str, password: str) -> () needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, http.Client, std.sys.Net, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError, std.os.Errno } {
     let device = "jellydl-${std.time.wall_ns() % 1000000}"
     let s = jellydl.jellyfin.login(server.clone(), device.clone(), user, password)?
     let old = jellydl.store.load_config(dir)?
-    let c = jellydl.store.Config {
-        server: server.clone(),
-        user_id: s.user_id,
-        token: s.token,
-        device_id: device,
-        root: if old.root.is_empty() { "$home/Jellyfin" } else { old.root.clone() },
-        allow_http: server.starts_with("http://"),
-        allow_private: true,
-    }
-    if c.allow_http {
+    let root = if old.root.is_empty() { "$home/Jellyfin" } else { old.root.clone() }
+    let allow_http = server.starts_with("http://")
+    if allow_http {
         say(paint("33", "warning: $server uses plain http; the password and token travel unencrypted"))?
     }
-    jellydl.store.save_config(dir.clone(), c)?
+    let line = "config ${server.clone()}\t${s.user_id.clone()}\t${s.token.clone()}\t${device.clone()}\t${root.clone()}\t${if allow_http { "1" } else { "0" }}\t1"
+    let reply = jellydl.daemon_proto.ask(jellydl.daemon_proto.socket_path(dir.clone()), line)?
+    if reply != "saved" {
+        fail .Usage { text: "the daemon did not store the sign-in (reply: $reply)" }
+    }
     say(paint("32", "signed in to $server"))?
-}
-
-/// Downloads one item unless the ledger says it is already there. Marks it in
-/// the ledger only after the file is complete.
-/// Downloads one item unless it is already in the ledger, reports progress and marks it on success.
-/// Returns false when the item was already there. Prints nothing, so the browser can use it.
-pub fn fetch_item(ctx: Ctx, item: jellydl.jellyfin.Item, force: bool, on_progress: (u64, u64) -> bool) -> bool needs { std.sys.Fs, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError, jellydl.download.DownloadError } {
-    let ledger = jellydl.store.load_ledger(ctx.dir.clone())?
-    if !force && ledger.contains(ctx.config.server.clone(), item.id.clone()) {
-        return false
-    }
-    let rel = jellydl.jellyfin.relative_path(item.clone())
-    let target = "${ctx.config.root}/$rel"
-    let job = jellydl.download.Job {
-        url: jellydl.jellyfin.download_url(ctx.session.clone(), item.id.clone()),
-        auth: jellydl.jellyfin.auth_header(ctx.config.device_id.clone(), ctx.config.token.clone()),
-        dir: jellydl.download.folder_of(target.clone()),
-        target: target.clone(),
-        allow_http: ctx.config.allow_http,
-        allow_private: ctx.config.allow_private,
-    }
-    let _outcome = jellydl.download.fetch(job, on_progress)?
-    let mut_ledger = ledger
-    mut_ledger.mark(ctx.config.server.clone(), item.id.clone())
-    jellydl.store.save_ledger(ctx.dir.clone(), mut_ledger)?
-    true
-}
-
-/// Command-line download: one line per file, with a progress bar.
-pub fn download_one(ctx: Ctx, item: jellydl.jellyfin.Item, force: bool) -> () needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, http.Client, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError, jellydl.download.DownloadError } {
-    let rel = jellydl.jellyfin.relative_path(item.clone())
-    say("  ${paint("32", ">")} $rel")?
-    if !fetch_item(ctx, item.clone(), force, { (done: u64, total: u64) -> bool => { progress(done, total); true } })? {
-        say("  ${paint("90", "= ${item.name} (already downloaded)")}")?
-        return ()
-    }
-    say("")?
-}
-
-/// Expands a container id (series, album, library) into downloadable files.
-pub fn expand(ctx: Ctx, id: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
-    let page = jellydl.jellyfin.children(ctx.session.clone(), ctx.config.device_id.clone(), id, jellydl.jellyfin.DOWNLOAD_TYPES, "")?
-    page.items
-}
-
-/// Expands a playlist into its downloadable files, in playlist order. Entries that are
-/// not files (such as nested containers) are skipped.
-pub fn expand_playlist(ctx: Ctx, playlist_id: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
-    let out: Vec<jellydl.jellyfin.Item> = []
-    for item in jellydl.jellyfin.playlist_items(ctx.session.clone(), ctx.config.device_id.clone(), playlist_id.clone())?.items {
-        if jellydl.jellyfin.is_file_item(item.kind.clone()) {
-            out.push(item.clone())
-        }
-    }
-    out
-}
-
-/// Every downloadable item of every library, for the browser.
-pub fn catalog(ctx: Ctx) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
-    let out: Vec<jellydl.jellyfin.Item> = []
-    for lib in jellydl.jellyfin.libraries(ctx.session.clone(), ctx.config.device_id.clone())?.items {
-        // The playlists library lists the same playlists again, without sizes; they come from playlists() below.
-        if (lib.collection_type.clone() ?? "") == "playlists" {
-            continue
-        }
-        for item in expand(ctx.clone(), lib.id.clone())? {
-            out.push(item.clone())
-        }
-    }
-    // Playlists are rows of their own; starting a download expands them into their files.
-    // Each playlist row carries the summed size of its files, so the start question and the totals can show it.
-    for pl in jellydl.jellyfin.playlists(ctx.session.clone(), ctx.config.device_id.clone())?.items {
-        let total: u64 = 0
-        for f in jellydl.cli.expand_playlist(ctx.clone(), pl.id.clone())? {
-            total = total + jellydl.tui.item_size(f.clone())
-            // Each entry is also listed under its playlist, as a row of its own that can be marked.
-            let child = f.clone()
-            child.group = Option.Some(pl.id.clone())
-            out.push(child)
-        }
-        let row = pl.clone()
-        row.media = Option.Some([jellydl.jellyfin.MediaSize { size: Option.Some(total) }])
-        out.push(row)
-    }
-    // One header per series: its episodes are listed under it, and the header takes the newest date added.
-    let headers: Vec<jellydl.jellyfin.Item> = []
-    for it in out.clone() {
-        if it.kind == "Episode" {
-            if it.series_id is .Some(sid) {
-                let found = false
-                let at: u64 = 0
-                for k in 0..headers.len() {
-                    if headers[k].id == sid {
-                        found = true
-                        at = k
-                    }
-                }
-                if !found {
-                    headers.push(jellydl.jellyfin.Item { id: sid.clone(), name: it.series.clone() ?? "", kind: "Series", year: Option.None, series: Option.None, season: Option.None, number: Option.None, album: Option.None, album_artist: Option.None, container: Option.None, collection_type: Option.None, media: Option.None, added: it.added.clone(), series_id: Option.Some(sid.clone()), group: Option.None })
-                } else if (it.added.clone() ?? "") > (headers[at].added.clone() ?? "") {
-                    headers[at].added = it.added.clone()
-                }
-            }
-        }
-    }
-    for h in move headers {
-        out.push(move h)
-    }
-    out
 }
