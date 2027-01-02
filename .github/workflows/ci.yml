@@ -44,4 +44,8 @@ jobs:
       - run: blood check
       - run: blood test
       - shell: bash
-        run: blood build jellydl.main --release ${TARGET:+--target "$TARGET"} -o ${{ matrix.asset }}
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          blood build jellydl.main --release ${TARGET:+--target "$TARGET"} -o "$ASSET"
+          blood build jellydl.daemon.main --release ${TARGET:+--target "$TARGET"} -o "${ASSET/jellydl-/jellydl-daemon-}"

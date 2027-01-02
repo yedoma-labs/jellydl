@@ -50,7 +50,16 @@ jobs:
           grep -qF "version: \"$version\"" package.blood
       - run: blood check && blood test
       - shell: bash
-        run: blood build jellydl.main --release ${TARGET:+--target "$TARGET"} -o "$ASSET"
+        run: |
+          blood build jellydl.main --release ${TARGET:+--target "$TARGET"} -o "$ASSET"
+          DAEMON_ASSET="${ASSET/jellydl-/jellydl-daemon-}"
+          blood build jellydl.daemon.main --release ${TARGET:+--target "$TARGET"} -o "$DAEMON_ASSET"
+          echo "DAEMON_ASSET=$DAEMON_ASSET" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.DAEMON_ASSET }}
+          path: ${{ env.DAEMON_ASSET }}
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
@@ -66,7 +75,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: jellydl-macos-*
+          pattern: jellydl-*-macos-*
           path: dist
           merge-multiple: true
       - name: Import the certificate into a temporary keychain
@@ -87,7 +96,7 @@ jobs:
           rm -f "$RUNNER_TEMP/developer-id.p12"
       - name: Sign
         run: |
-          for program in dist/jellydl-macos-arm64 dist/jellydl-macos-x64; do
+          for program in dist/jellydl-*-macos-*; do
             codesign --force --options runtime --timestamp --identifier de.yedomalabs.jellydl \
               --sign "Developer ID Application" --keychain "$RUNNER_TEMP/signing.keychain-db" "$program"
             codesign --verify --strict "$program"
@@ -126,6 +135,18 @@ jobs:
         with:
           name: jellydl-macos-x64
           path: dist/jellydl-macos-x64
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jellydl-daemon-macos-arm64
+          path: dist/jellydl-daemon-macos-arm64
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jellydl-daemon-macos-x64
+          path: dist/jellydl-daemon-macos-x64
           if-no-files-found: error
           overwrite: true
   publish:

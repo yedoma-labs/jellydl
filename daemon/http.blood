@@ -5,19 +5,6 @@
 namespace jellydl.daemon.http
 
 /// Default HTTP port; override with `JELLYDL_HTTP_PORT`.
-pub const DEFAULT_PORT: u16 = 8765
-
-/// The HTTP port to listen on: `JELLYDL_HTTP_PORT` when it parses as a usable port, else the default.
-pub fn http_port() -> u16 needs { std.sys.Env } {
-    if std.sys.Env.var("JELLYDL_HTTP_PORT") is .Some(raw) {
-        let parsed: u64 = try { std.num.parse_u64(raw.trim())? } catch { _ => 0 }
-        if parsed >= 1 && parsed <= 65535 {
-            return parsed.to_u16()
-        }
-    }
-    DEFAULT_PORT
-}
-
 /// A JSON string literal for `s`: quotes, backslashes and control characters are escaped.
 pub fn json_escape(s: str) -> str {
     let b = std.text.Builder.with_capacity(s.len() + 2)
@@ -368,7 +355,7 @@ pub fn route_reply(method: str, target: str, pid: u32) -> Option<(u16, str, str)
         } else if path == "/api/ping" {
             .Some((200u16, "application/json", "{\"pong\":true}"))
         } else {
-            .Some((200u16, "application/json", "{\"status\":\"running\",\"version\":${json_escape(jellydl.daemon.VERSION)},\"pid\":$pid}"))
+            .Some((200u16, "application/json", "{\"status\":\"running\",\"version\":${json_escape(jellydl.daemon_proto.VERSION)},\"pid\":$pid}"))
         }
     } else if path.starts_with("/api/") && (method == "GET" || method == "POST") {
         .None

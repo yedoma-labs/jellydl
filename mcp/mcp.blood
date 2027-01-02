@@ -124,7 +124,7 @@ fn item_lines(items: Vec<jellydl.jellyfin.Item>, server: str, ledger: jellydl.co
 fn run_tool(name: str, line: str, dir: str, socket: str) -> (str, bool) needs { std.sys.Fs, std.sys.Net, std.os.Libc, http.Client } {
     if name == "jellydl_status" || name == "jellydl_ping" {
         let command = if name == "jellydl_status" { "status" } else { "ping" }
-        let reply = try { jellydl.daemon.ask(socket.clone(), command)? } catch { _ => "" }
+        let reply = try { jellydl.daemon_proto.ask(socket.clone(), command)? } catch { _ => "" }
         if reply == "" {
             ("no daemon answers on its socket. Start one with: jellydl daemon", true)
         } else {

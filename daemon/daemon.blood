@@ -2,21 +2,13 @@
 /// the socket, because its file mode is 0600.
 namespace jellydl.daemon
 
-/// Socket file inside the config directory.
-pub fn socket_path(dir: str) -> str {
-    "$dir/daemon.sock"
-}
-
-/// Version of the daemon; a client with another version restarts it (see the update notes).
-pub const VERSION: str = "0.1.0"
-
 /// The answer to one request line. Requests are one line of text; answers are one line.
 pub fn answer(line: str, pid: u32) -> str {
     let cmd = line.trim()
     if cmd == "ping" {
         "pong"
     } else if cmd == "status" {
-        "running version=$VERSION pid=$pid"
+        "running version=${jellydl.daemon_proto.VERSION} pid=$pid"
     } else if cmd == "shutdown" {
         "bye"
     } else {
@@ -46,7 +38,7 @@ pub fn serve(dir: str, path: str) needs { std.sys.Net, std.sys.Fs, std.os.Libc, 
     } catch {
         std.sys.IoError { .. } => ()
     }
-    let port = jellydl.daemon.http.http_port()
+    let port = jellydl.daemon_proto.http_port()
     std.sys.Stdio.write_out("jellydl daemon: socket ${path} · web interface http://127.0.0.1:$port/\n")?
     let listener = std.os.unix_listen_with_mode(path.clone(), 4, 384)?
     let stop = std.sync.Shared.new_atomic(false)
@@ -61,7 +53,7 @@ pub fn serve(dir: str, path: str) needs { std.sys.Net, std.sys.Fs, std.os.Libc, 
         // The HTTP door runs on the calling thread, which owns the HTTP client (its TLS
         // backend is not shareable). A failed HTTP bind must not stop the socket door.
         try {
-            jellydl.daemon.http.serve_http(dir.clone(), jellydl.daemon.http.http_port(), stop, jobs)?
+            jellydl.daemon.http.serve_http(dir.clone(), jellydl.daemon_proto.http_port(), stop, jobs)?
         } catch {
             std.os.Errno { .. } => ()
         }
@@ -95,23 +87,4 @@ fn serve_socket(cell: std.sync.Shared<std.sync.Mutex<Option<std.os.Fd>>>, stop: 
         }
     }
     stop.with { a => std.sync.Atomic.store(a, true, .Release) }
-}
-
-/// Sends one request line to a running daemon and returns its answer line.
-pub fn ask(path: str, line: str) -> str needs { std.sys.Net, std.os.Libc } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
-    let fd = std.os.unix_connect(path)?
-    defer std.sys.Net.close_quiet(move fd)
-    std.sys.Net.send(fd, "$line\n")?
-    let rx = std.bytes.Bytes.with_capacity(512)
-    let _ = std.sys.Net.recv_upto(fd, mut rx, 512)?
-    rx.to_str()?.trim()
-}
-
-/// One line for the screen: whether a daemon answers on its socket, and which one.
-pub fn probe(path: str) -> str needs { std.sys.Net, std.os.Libc } {
-    try {
-        "daemon: ${ask(path.clone(), "status")?}"
-    } catch {
-        _ => "daemon: not running"
-    }
 }
