@@ -567,7 +567,7 @@ fn post_reply(path: str, target: str, dir: str, store: std.sync.Shared<std.sync.
                 }
             }
             if files.len() == 0 { return (400u16, "application/json", "{\"error\":\"nothing downloadable here\"}") }
-            let job_id = jellydl.daemon.jobs.enqueue(store, if path == "/api/sync" { "sync" } else { label.clone() }, files, force)
+            let job_id = jellydl.daemon.jobs.enqueue(dir.clone(), store, if path == "/api/sync" { "sync" } else { label.clone() }, files, force)
             (202u16, "application/json", "{\"job\":$job_id,\"files\":${files.len()}}")
         } catch { _ => bad_gateway() }
     }

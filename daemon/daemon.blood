@@ -51,6 +51,7 @@ pub fn serve(dir: str, path: str) needs { std.sys.Net, std.sys.Fs, std.os.Libc, 
     let listener = std.os.unix_listen_with_mode(path.clone(), 4, 384)?
     let stop = std.sync.Shared.new_atomic(false)
     let jobs = jellydl.daemon.jobs.new_store()
+    try { jellydl.daemon.jobs.restore_pending(dir.clone(), jobs)? } catch { _ => () }
     // The listener is a linear Fd, so it travels into the fork through a Shared mutex.
     let listener_cell = std.sync.Shared.new_mutex(Option.Some(move listener))
     scope {

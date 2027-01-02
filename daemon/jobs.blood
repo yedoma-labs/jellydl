@@ -1,8 +1,10 @@
 /// Download jobs owned by the daemon. A job is a label plus the Jellyfin ids of the files
 /// it fetches; the HTTP adapter enqueues jobs from its POST endpoints and the HTTP loop
 /// runs them one at a time between accepts, so the job state always lives on the thread
-/// that owns the HTTP client. Jobs are kept in memory only: a daemon restart drops the
-/// history, but every finished file stays marked in the ledger.
+/// that owns the HTTP client. Pending jobs are persisted to `$dir/jobs` (tab-separated
+/// `id, label, force, ids`) and restored as "queued" on startup, so a daemon restart
+/// resumes unfinished work; finished files are skipped via the ledger and partial
+/// files resume via HTTP `Range`. Completed history stays in memory only.
 namespace jellydl.daemon.jobs
 
 /// One job in the queue. `state` is "queued", "running", "done" or "error".
@@ -28,14 +30,46 @@ pub fn new_store() -> std.sync.Shared<std.sync.Mutex<Vec<JobRec>>> {
 }
 
 /// Appends a job and returns its id. Ids are sequential from 1.
-pub fn enqueue(store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>, label: str, ids: Vec<str>, force: bool) -> u64 {
+pub fn enqueue(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>, label: str, ids: Vec<str>, force: bool) -> u64 needs { std.sys.Fs } {
     let id = std.sync.Shared.with_mutex(store, { jobs => {
         let next = 1
         for j in jobs { if j.id >= next { next = j.id + 1 } }
         next
     } })
     std.sync.Shared.with_mutex(store, { mut jobs => jobs.push(JobRec { id: id, label: label.clone(), state: "queued", total: ids.len(), done: 0, skipped: 0, current: "", bytes: 0, total_bytes: 0, error: "", force: force, ids: ids.clone() }) })
+    let _ = try { save_pending(dir.clone(), store)?; true } catch { _ => false }
     id
+}
+
+/// Writes the queued/running jobs to `$dir/jobs` so a restart resumes them.
+pub fn save_pending(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines: Vec<str> = []
+    std.sync.Shared.with_mutex(store, { jobs => {
+        for j in jobs {
+            if j.state == "queued" || j.state == "running" {
+                let label = j.label.clone().replace("\t", " ").replace("\n", " ")
+                let ids: Vec<str> = []
+                for x in j.ids { ids.push(x.clone()) }
+                let joined = std.text.join(ids, ",")
+                lines.push("${j.id}\t${label}\t${if j.force { "1" } else { "0" }}\t${joined}")
+            }
+        }
+    } })
+    jellydl.store.write_private(dir.clone(), "jobs", if lines.is_empty() { "" } else { "${std.text.join(lines, "\n")}\n" })?
+}
+
+/// Restores pending jobs saved by `save_pending` as fresh "queued" jobs, oldest first.
+pub fn restore_pending(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>) -> () needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for line in jellydl.store.read_or_empty("$dir/jobs")?.lines() {
+        let parts: Vec<str> = []
+        for part in line.split("\t") { parts.push(part.clone()) }
+        if parts.len() != 4 { continue }
+        let id = parts[0].parse_u64() ?? continue
+        let ids: Vec<str> = []
+        for x in parts[3].split(",") { if !x.trim().is_empty() { ids.push(x.trim().clone()) } }
+        if ids.is_empty() { continue }
+        std.sync.Shared.with_mutex(store, { mut jobs => jobs.push(JobRec { id: id, label: parts[1].clone(), state: "queued", total: ids.len(), done: 0, skipped: 0, current: "", bytes: 0, total_bytes: 0, error: "", force: parts[2].trim() == "1", ids: ids }) })
+    }
 }
 
 /// The queue as JSON, newest first, for `GET /api/jobs`.
@@ -106,6 +140,7 @@ pub fn run_next(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>) n
         Option.None
     } })
     let .Some(id) = next else { return }
+    let _ = try { save_pending(dir.clone(), store)?; true } catch { _ => false }
     let config = try { jellydl.store.load_config(dir.clone())? } catch { _ => { set_job(store, id, { mut j => j.state = "error"; j.error = "the config could not be read" }); return } }
     let session = jellydl.jellyfin.Session { base: config.server.clone(), token: config.token.clone(), user_id: config.user_id.clone() }
     let ids = std.sync.Shared.with_mutex(store, { jobs => {
@@ -129,6 +164,8 @@ pub fn run_next(dir: str, store: std.sync.Shared<std.sync.Mutex<Vec<JobRec>>>) n
             _ => { failed = true; set_job(store, id, { mut j => j.error = "${item.name}: the download failed" }); continue }
         }
         set_job(store, id, { mut j => j.done = j.done + 1; if !downloaded { j.skipped = j.skipped + 1 } })
+        let _ = try { save_pending(dir.clone(), store)?; true } catch { _ => false }
     }
     set_job(store, id, { mut j => j.state = if failed { "error" } else { "done" }; j.current = "" })
+    let _ = try { save_pending(dir.clone(), store)?; true } catch { _ => false }
 }
