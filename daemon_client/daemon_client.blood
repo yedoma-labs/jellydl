@@ -1,0 +1,70 @@
+namespace jellydl.daemon_client
+
+/// The version field of a `status` reply, or "" when the reply has none.
+fn reply_version(reply: str) -> str {
+    let marker = "version="
+    let at = reply.find(marker) ?? return ""
+    let start = at + marker.len()
+    let parts: Vec<str> = Vec.new()
+    for i in start..reply.len() {
+        if reply[i..i + 1] == " " { break }
+        parts.push(reply[i..i + 1].clone())
+    }
+    std.text.join(parts, "")
+}
+
+/// Whether a daemon of the current version answers on the socket.
+fn current(sock: str) -> bool needs { std.sys.Net, std.os.Libc } {
+    try {
+        reply_version(jellydl.daemon_proto.ask(sock.clone(), "status")?) == jellydl.daemon_proto.VERSION
+    } catch {
+        _ => false
+    }
+}
+
+fn wait_down(sock: str) needs { std.sys.Net, std.os.Libc, std.sys.Clock } {
+    let tries: u64 = 20
+    for _ in 0..tries {
+        if try { jellydl.daemon_proto.ask(sock.clone(), "ping")?; false } catch { _ => true } { return }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+}
+
+fn wait_up(sock: str) needs { std.sys.Net, std.os.Libc, std.sys.Clock } {
+    let tries: u64 = 50
+    for _ in 0..tries {
+        if try { jellydl.daemon_proto.ask(sock.clone(), "ping")? == "pong" } catch { _ => false } { return }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+}
+
+/// Starts `jellydl-daemon` detached, next to this binary when possible.
+fn spawn_daemon() needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let program = try {
+        let self_path = std.sys.Process.self_path()?
+        let slash = self_path.rfind("/")?
+        "${self_path[0..slash]}/jellydl-daemon"
+    } catch {
+        _ => "jellydl-daemon",
+    }
+    // Background with nohup through a shell: the shell exits at once, the daemon
+    // keeps running detached (its stdout/stderr are discarded either way).
+    let _ = std.sys.Process.run_status(std.sys.shell_command("nohup ${program} >/dev/null 2>&1 &"))?
+}
+
+/// Makes sure a daemon of the current version answers on the socket, starting one
+/// detached when none does and restarting a stale one. Best effort: a spawn
+/// failure leaves the caller to report the daemon as unreachable.
+pub fn ensure_daemon(dir: str) -> () needs { std.sys.Net, std.os.Libc, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Fs } {
+    let sock = jellydl.daemon_proto.socket_path(dir.clone())
+    if current(sock.clone()) { return }
+    let _ = try { jellydl.daemon_proto.ask(sock.clone(), "shutdown")? } catch { _ => "" }
+    wait_down(sock.clone())
+    let _ = try {
+        spawn_daemon()?
+        wait_up(sock.clone())
+        true
+    } catch {
+        _ => false
+    }
+}

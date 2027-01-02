@@ -268,20 +268,19 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } {
             let target = if args.len() > 1 && args[0] == "login" { args[1].clone() } else { stored.server.clone() }
             let cfg = http.ClientReactorConfig { allow_http: target.starts_with("http://"), allow_private_ips: true, max_idle_per_host: 8 }
             provide { tls.awslc.Sys, tls.awslc.Live, http.tls.Live, http.DnsLookup, http.HostLookup.Cached(60_000_000_000), http.Client.Reactor(cfg) } {
+                // Every command except the explicit probes talks to a daemon of
+                // the current version; start one detached when none answers.
+                if args.len() == 0 || (args[0] != "daemon" && args[0] != "ask") {
+                    jellydl.daemon_client.ensure_daemon(dir.clone())
+                }
                 if args.len() > 0 && args[0] == "daemon" {
-                    let sock = jellydl.daemon.socket_path(dir.clone())
-                    try {
-                        jellydl.daemon.serve(dir.clone(), sock.clone())?
-                    } catch {
-                        std.os.Errno { .. } => {
-                            status = report("the daemon cannot open its socket $sock. Check that $dir exists and that no other daemon runs (jellydl ask status)")
-                        },
-                        _ => ?,
-                    }
+                    jellydl.daemon_client.ensure_daemon(dir.clone())
+                    std.sys.Stdio.write_out("${jellydl.daemon_proto.probe(jellydl.daemon_proto.socket_path(dir.clone()))}\n")?
+                    std.sys.Stdio.write_out("web interface: http://127.0.0.1:${jellydl.daemon_proto.http_port()}/\n")?
                 } else if args.len() > 0 && args[0] == "mcp" {
-                    jellydl.mcp.serve(jellydl.daemon.socket_path(dir.clone()), dir.clone())?
+                    jellydl.mcp.serve(jellydl.daemon_proto.socket_path(dir.clone()), dir.clone())?
                 } else if args.len() > 1 && args[0] == "ask" {
-                    let reply = jellydl.daemon.ask(jellydl.daemon.socket_path(dir.clone()), args[1].clone())?
+                    let reply = jellydl.daemon_proto.ask(jellydl.daemon_proto.socket_path(dir.clone()), args[1].clone())?
                     std.sys.Stdio.write_out("$reply\n")?
                 } else {
                     run(args, home, dir, stored)?

@@ -1,0 +1,41 @@
+namespace jellydl.daemon_proto
+
+/// Version of the daemon; a client with another version restarts it (see the update notes).
+pub const VERSION: str = "0.1.0"
+
+/// Socket file inside the config directory.
+pub fn socket_path(dir: str) -> str {
+    "$dir/daemon.sock"
+}
+
+/// Sends one request line to a running daemon and returns its answer line.
+pub fn ask(path: str, line: str) -> str needs { std.sys.Net, std.os.Libc } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+    let fd = std.os.unix_connect(path)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, "$line\n")?
+    let rx = std.bytes.Bytes.with_capacity(512)
+    let _ = std.sys.Net.recv_upto(fd, mut rx, 512)?
+    rx.to_str()?.trim()
+}
+
+/// One line for the screen: whether a daemon answers on its socket, and which one.
+pub fn probe(path: str) -> str needs { std.sys.Net, std.os.Libc } {
+    try {
+        "daemon: ${ask(path.clone(), "status")?}"
+    } catch {
+        _ => "daemon: not running"
+    }
+}
+
+/// The HTTP port to listen on: `JELLYDL_HTTP_PORT` when it parses as a usable port, else the default.
+pub const DEFAULT_PORT: u16 = 8765
+
+pub fn http_port() -> u16 needs { std.sys.Env } {
+    if std.sys.Env.var("JELLYDL_HTTP_PORT") is .Some(raw) {
+        let parsed: u64 = try { std.num.parse_u64(raw.trim())? } catch { _ => 0 }
+        if parsed >= 1 && parsed <= 65535 {
+            return parsed.to_u16()
+        }
+    }
+    DEFAULT_PORT
+}

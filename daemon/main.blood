@@ -1,0 +1,31 @@
+namespace jellydl.daemon
+
+/// Entry point of the `jellydl-daemon` binary: serves the Unix socket and the HTTP
+/// web interface for the config directory. The CLI starts this binary detached
+/// (see `jellydl.daemon_client.ensure_daemon`) and talks to it over the socket
+/// and HTTP; this process is the only one that writes to Jellyfin.
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    try {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup } {
+        let dir = jellydl.store.config_dir()
+        let stored = try { jellydl.store.load_config(dir.clone())? } catch { _ => jellydl.store.Config {} }
+        let cfg = http.ClientReactorConfig { allow_http: stored.allow_http, allow_private_ips: stored.allow_private, max_idle_per_host: 8 }
+        provide { tls.awslc.Sys, tls.awslc.Live, http.tls.Live, http.DnsLookup, http.HostLookup.Cached(60_000_000_000), http.Client.Reactor(cfg) } {
+            try {
+                serve(dir.clone(), jellydl.daemon_proto.socket_path(dir.clone()))?
+                0
+            } catch {
+                _ => {
+                    std.sys.Stdio.eprintln("jellydl-daemon: cannot start (config dir ${dir}); check that the directory exists and no other daemon runs")
+                    1
+                }
+            }
+        }
+    }
+    } catch {
+        _ => {
+            std.sys.Stdio.eprintln("jellydl-daemon: cannot start")
+            1
+        }
+    }
+}
