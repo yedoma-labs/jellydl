@@ -1,8 +1,13 @@
 # Architecture plan: split the daemon out of `jellydl`
 
-Status: proposal (planning only, no code changes yet) — reviewed against the
-codebase on 2027-01-02; corrections from the review are marked **[review]**.
-Scope: daemon, CLI, TUI, MCP, web UI
+Status: implemented. Phases 0–5 landed in PRs #13 (API freeze + `jellydl-core`
+extraction), #14 (separate `jellydl-daemon` binary + `ensure_daemon`), #15
+(CLI/TUI as thin HTTP clients), #16 (MCP delegates to the daemon), #17
+(hot-reload supervisor + service units), plus #18 (web UI polish, job cancel)
+and #19 (architect review fixes). The root package is the "app" member of the
+workspace (`members: [".", "core", "daemon"]`); namespaces stayed `jellydl.*`.
+The plan below is kept as the record of the design decisions; corrections from
+the review are marked **[review]**. Scope: daemon, CLI, TUI, MCP, web UI
 
 ## 1. Problem
 
