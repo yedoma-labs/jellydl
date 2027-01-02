@@ -144,12 +144,24 @@ pub fn libraries(base: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } 
     to_items(get_json<Vec<ApiItem>>(base, "/api/libraries")?).0
 }
 
+pub fn libraries_flagged(base: str) -> (Vec<jellydl.jellyfin.Item>, Vec<bool>) needs { http.Client } fails { DaemonError, http.ClientError } {
+    to_items(get_json<Vec<ApiItem>>(base, "/api/libraries")?)
+}
+
 pub fn playlists(base: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { DaemonError, http.ClientError } {
     to_items(get_json<Vec<ApiItem>>(base, "/api/playlists")?).0
 }
 
+pub fn playlists_flagged(base: str) -> (Vec<jellydl.jellyfin.Item>, Vec<bool>) needs { http.Client } fails { DaemonError, http.ClientError } {
+    to_items(get_json<Vec<ApiItem>>(base, "/api/playlists")?)
+}
+
 pub fn search(base: str, term: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { DaemonError, http.ClientError } {
     to_items(get_json<Vec<ApiItem>>(base, "/api/search?term=${esc(term.clone())}")?).0
+}
+
+pub fn search_flagged(base: str, term: str) -> (Vec<jellydl.jellyfin.Item>, Vec<bool>) needs { http.Client } fails { DaemonError, http.ClientError } {
+    to_items(get_json<Vec<ApiItem>>(base, "/api/search?term=${esc(term.clone())}")?)
 }
 
 pub fn children(base: str, parent: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { DaemonError, http.ClientError } {
@@ -158,6 +170,16 @@ pub fn children(base: str, parent: str) -> Vec<jellydl.jellyfin.Item> needs { ht
 
 pub fn playlist_files(base: str, id: str) -> Vec<jellydl.jellyfin.Item> needs { http.Client } fails { DaemonError, http.ClientError } {
     to_items(get_json<Vec<ApiItem>>(base, "/api/playlist/${esc(id.clone())}")?).0
+}
+
+pub fn playlist_files_flagged(base: str, id: str) -> (Vec<jellydl.jellyfin.Item>, Vec<bool>) needs { http.Client } fails { DaemonError, http.ClientError } {
+    to_items(get_json<Vec<ApiItem>>(base, "/api/playlist/${esc(id.clone())}")?)
+}
+
+/// One item by id, with its downloaded flag.
+pub fn item(base: str, id: str) -> (jellydl.jellyfin.Item, bool) needs { http.Client } fails { DaemonError, http.ClientError } {
+    let a = get_json<ApiItem>(base, "/api/item/${esc(id.clone())}")?
+    (to_item(a.clone()), a.downloaded)
 }
 
 pub fn jobs(base: str) -> Vec<ApiJobRec> needs { http.Client } fails { DaemonError, http.ClientError } {
