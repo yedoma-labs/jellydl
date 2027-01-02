@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.yedoma-labs.jellydl-daemon</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/bin/jellydl-daemon</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>JELLYDL_HTTP_PORT</key>
+        <string>8765</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/tmp/jellydl-daemon.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/jellydl-daemon.log</string>
+</dict>
+</plist>
