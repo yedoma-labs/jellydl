@@ -147,7 +147,7 @@ fn worker(base: str, dir: str, items: Vec<jellydl.jellyfin.Item>, mut done: Vec<
 }
 
 /// Full-screen browser. Downloads run as daemon jobs while the screen stays responsive.
-pub fn browse(dir: str, items: Vec<jellydl.jellyfin.Item>, done: Vec<bool>) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Env, std.sys.Clock, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Net, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.Malformed, http.ClientError, http.InvalidHeader, AppError } {
+pub fn browse(dir: str, items: Vec<jellydl.jellyfin.Item>, done: Vec<bool>) -> () needs { std.sys.Fs, std.sys.Stdio, http.Client, std.sys.Env, std.sys.Clock, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Net, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.Malformed } {
     let cmds = std.sync.Channel.new<jellydl.tui.Command>(1024)
     let rx = std.sync.Channel.new<jellydl.tui.Msg>(1024)
     let cmd_sink = cmds.sink()

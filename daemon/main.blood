@@ -8,8 +8,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
     try {
     provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup } {
         let dir = jellydl.store.config_dir()
-        let stored = try { jellydl.store.load_config(dir.clone())? } catch { _ => jellydl.store.Config {} }
-        let cfg = http.ClientReactorConfig { allow_http: stored.allow_http, allow_private_ips: stored.allow_private, max_idle_per_host: 8 }
+        // The daemon talks only to the single server named in the stored config,
+        // so plain http and private addresses are allowed here regardless of the
+        // config state at startup; a login into an http:// server must not leave
+        // a running daemon unable to reach it until the next restart. The
+        // download engine still enforces the stored allow_http / allow_private
+        // flags for every file.
+        let cfg = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, max_idle_per_host: 8 }
         provide { tls.awslc.Sys, tls.awslc.Live, http.tls.Live, http.DnsLookup, http.HostLookup.Cached(60_000_000_000), http.Client.Reactor(cfg) } {
             try {
                 serve(dir.clone(), jellydl.daemon_proto.socket_path(dir.clone()))?
