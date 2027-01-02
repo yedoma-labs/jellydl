@@ -130,40 +130,85 @@ button:disabled{opacity:.5;cursor:default}
 h2{margin:1.2rem 0 .5rem;font-size:1.15rem}
 </style></head>
 <body>
-<header><h1>jellydl</h1><span class="meta" id="meta">Daemon wird geladen …</span></header>
+<header><h1>jellydl</h1><span class="meta" id="meta"></span><span style="margin-left:auto"><select class="lang_select" aria-label="Language / Sprache"></select></span></header>
 <nav>
-<button data-view="browse" class="on">Stöbern</button>
-<button data-view="search">Suche</button>
-<button data-view="playlists">Playlists</button>
-<button data-view="watch">Warteschlange</button>
-<button data-view="jobs">Downloads</button>
+<button data-i18n="nav_browse" data-view="browse" class="on"></button>
+<button data-i18n="nav_search" data-view="search"></button>
+<button data-i18n="nav_playlists" data-view="playlists"></button>
+<button data-i18n="nav_watch" data-view="watch"></button>
+<button data-i18n="nav_jobs" data-view="jobs"></button>
+<button data-i18n="nav_settings" data-view="settings"></button>
 </nav>
 <p id="err" class="err"></p>
 <section id="view-browse">
 <div class="toolbar">
-<select id="sort"><option value="name">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="year">Jahr (neu zuerst)</option><option value="size">Größe</option><option value="kind">Typ</option><option value="added">Neu hinzugefügt</option></select>
-<label><input type="checkbox" id="only_new"> nur noch nicht heruntergeladen</label>
-<label><input type="checkbox" id="only_done"> nur heruntergeladene</label>
-<select id="kind_filter"><option value="">Alle Typen</option><option>Movie</option><option>Series</option><option>Episode</option><option>Audio</option><option>MusicAlbum</option><option>Playlist</option></select>
+<select id="sort"><option data-i18n="sort_name" value="name"></option><option data-i18n="sort_name_desc" value="name_desc"></option><option data-i18n="sort_year" value="year"></option><option data-i18n="sort_size" value="size"></option><option data-i18n="sort_kind" value="kind"></option><option data-i18n="sort_added" value="added"></option></select>
+<label><input type="checkbox" id="only_new"> <span data-i18n="only_new"></span></label>
+<label><input type="checkbox" id="only_done"> <span data-i18n="only_done"></span></label>
+<select id="kind_filter"><option data-i18n="all_types" value=""></option><option>Movie</option><option>Series</option><option>Episode</option><option>Audio</option><option>MusicAlbum</option><option>Playlist</option></select>
 </div>
 <p id="crumbs"></p>
 <div class="grid" id="browse"></div>
 </section>
 <section id="view-search" hidden>
-<div class="toolbar"><input id="q" size="42" placeholder="Titel suchen …"><button id="go" class="primary">Suchen</button></div>
+<div class="toolbar"><input id="q" size="42" data-i18n-ph="search_ph"><button id="go" class="primary" data-i18n="search_btn"></button></div>
 <div class="grid" id="search"></div>
 </section>
 <section id="view-playlists" hidden><div class="grid" id="playlists"></div></section>
 <section id="view-watch" hidden>
-<p class="muted">Container, die <code>jellydl sync</code> regelmäßig abarbeitet. Zum Hinzufügen: bei einer Serie oder einem Album „Beobachten“ wählen.</p>
-<div class="toolbar"><button id="sync_now" class="primary">Jetzt synchronisieren</button></div>
+<p class="muted" data-i18n="watch_intro"></p>
+<div class="toolbar"><button id="sync_now" class="primary" data-i18n="sync_now"></button></div>
 <div class="grid" id="watch"></div>
 </section>
 <section id="view-jobs" hidden>
-<p class="muted">Downloads laufen im Daemon weiter, auch wenn diese Seite geschlossen wird. Ein heruntergeladenes Item wird erst nach der fertigen Datei im Ledger markiert.</p>
+<p class="muted" data-i18n="jobs_intro"></p>
 <div id="jobs"></div>
 </section>
+<section id="view-settings" hidden>
+<h2 data-i18n="settings_title"></h2>
+<div class="toolbar"><label><span data-i18n="settings_lang"></span> <select class="lang_select"></select></label></div>
+<p class="muted" data-i18n="settings_note"></p>
+<p class="muted"><span data-i18n="detected"></span> <b id="detected_lang"></b></p>
+</section>
 <script>
+var STRINGS={
+de:{meta_loading:"Daemon wird geladen …",meta_unreachable:"Daemon nicht erreichbar",nav_browse:"Stöbern",nav_search:"Suche",nav_playlists:"Playlists",nav_watch:"Warteschlange",nav_jobs:"Downloads",nav_settings:"Einstellungen",sort_name:"Name A–Z",sort_name_desc:"Name Z–A",sort_year:"Jahr (neu zuerst)",sort_size:"Größe",sort_kind:"Typ",sort_added:"Neu hinzugefügt",only_new:"nur noch nicht heruntergeladen",only_done:"nur heruntergeladene",all_types:"Alle Typen",search_ph:"Titel suchen …",search_btn:"Suchen",watch_intro:"Container, die jellydl sync regelmäßig abarbeitet. Zum Hinzufügen: bei einer Serie oder einem Album „Beobachten“ wählen.",sync_now:"Jetzt synchronisieren",jobs_intro:"Downloads laufen im Daemon weiter, auch wenn diese Seite geschlossen wird. Ein heruntergeladenes Item wird erst nach der fertigen Datei im Ledger markiert.",downloaded:"✓ heruntergeladen",not_downloaded:"nicht geladen",added:"hinzugefügt",download:"⬇ Herunterladen",unmark:"Abwählen",mark:"Markieren",watch:"Beobachten",view:"Ansehen",open:"Öffnen",load_now:"⬇ Jetzt laden",remove:"Entfernen",not_found:"Nichts gefunden.",loading:"Lade …",no_playlists:"Keine Playlists.",queue_empty:"Die Warteschlange ist leer.",no_jobs:"Noch keine Downloads in dieser Daemon-Sitzung.",of_files:"Dateien",already:"schon da",current:"aktuell:",state_queued:"wartet",state_running:"läuft",state_done:"fertig",state_error:"Fehler",signed_in:"angemeldet bei",not_signed_in:"nicht angemeldet",daemon_running:"Daemon: running",settings_title:"Einstellungen",settings_lang:"Sprache",settings_auto:"Automatisch (Browser/System)",settings_note:"„Automatisch“ erkennt die Sprache des Browsers bzw. Systems: Deutsch, English, русский, español, 中文 oder саха. Die Wahl wird im Browser gespeichert (localStorage).",detected:"Erkannte Sprache:",playlist:"Playlist"},
+en:{meta_loading:"Loading daemon …",meta_unreachable:"Daemon unreachable",nav_browse:"Browse",nav_search:"Search",nav_playlists:"Playlists",nav_watch:"Watch queue",nav_jobs:"Downloads",nav_settings:"Settings",sort_name:"Name A–Z",sort_name_desc:"Name Z–A",sort_year:"Year (newest first)",sort_size:"Size",sort_kind:"Kind",sort_added:"Recently added",only_new:"only not yet downloaded",only_done:"only downloaded",all_types:"All kinds",search_ph:"Search by title …",search_btn:"Search",watch_intro:"Containers that jellydl sync processes regularly. To add one: choose “Watch” on a series or album.",sync_now:"Sync now",jobs_intro:"Downloads keep running in the daemon even when this page is closed. An item is only marked in the ledger once its file is complete.",downloaded:"✓ downloaded",not_downloaded:"not downloaded",added:"added",download:"⬇ Download",unmark:"Unmark",mark:"Mark",watch:"Watch",view:"View",open:"Open",load_now:"⬇ Load now",remove:"Remove",not_found:"Nothing found.",loading:"Loading …",no_playlists:"No playlists.",queue_empty:"The watch queue is empty.",no_jobs:"No downloads yet in this daemon session.",of_files:"files",already:"already present",current:"current:",state_queued:"queued",state_running:"running",state_done:"done",state_error:"Error",signed_in:"signed in to",not_signed_in:"not signed in",daemon_running:"Daemon: running",settings_title:"Settings",settings_lang:"Language",settings_auto:"Automatic (browser/system)",settings_note:"“Automatic” detects the browser or system language: Deutsch, English, русский, español, 中文 or саха. Your choice is stored in the browser (localStorage).",detected:"Detected language:",playlist:"Playlist"},
+ru:{meta_loading:"Загрузка демона…",meta_unreachable:"Демон недоступен",nav_browse:"Обзор",nav_search:"Поиск",nav_playlists:"Плейлисты",nav_watch:"Очередь",nav_jobs:"Загрузки",nav_settings:"Настройки",sort_name:"Название А–Я",sort_name_desc:"Название Я–А",sort_year:"Год (новые сначала)",sort_size:"Размер",sort_kind:"Тип",sort_added:"Дата добавления",only_new:"только не загруженные",only_done:"только загруженные",all_types:"Все типы",search_ph:"Искать по названию…",search_btn:"Искать",watch_intro:"Контейнеры, которые регулярно обрабатывает jellydl sync. Чтобы добавить: выберите «Следить» у сериала или альбома.",sync_now:"Синхронизировать сейчас",jobs_intro:"Загрузки продолжаются в демоне, даже если эта страница закрыта. Элемент отмечается в журнале только после завершения файла.",downloaded:"✓ загружено",not_downloaded:"не загружено",added:"добавлено",download:"⬇ Скачать",unmark:"Снять отметку",mark:"Отметить",watch:"Следить",view:"Смотреть",open:"Открыть",load_now:"⬇ Загрузить сейчас",remove:"Убрать",not_found:"Ничего не найдено.",loading:"Загрузка…",no_playlists:"Нет плейлистов.",queue_empty:"Очередь пуста.",no_jobs:"В этой сессии демона ещё не было загрузок.",of_files:"файлов",already:"уже есть",current:"сейчас:",state_queued:"ожидает",state_running:"идёт",state_done:"готово",state_error:"Ошибка",signed_in:"вошёл в",not_signed_in:"не вошёл",daemon_running:"Демон: работает",settings_title:"Настройки",settings_lang:"Язык",settings_auto:"Авто (браузер/система)",settings_note:"«Авто» берёт язык вашего браузера или системы: немецкий, English, русский, español, 中文 или саха. Выбор сохраняется в браузере (localStorage).",detected:"Определён язык:",playlist:"Плейлист"},
+es:{meta_loading:"Cargando el demonio…",meta_unreachable:"Demonio no accesible",nav_browse:"Explorar",nav_search:"Buscar",nav_playlists:"Listas de reproducción",nav_watch:"Cola",nav_jobs:"Descargas",nav_settings:"Ajustes",sort_name:"Nombre A–Z",sort_name_desc:"Nombre Z–A",sort_year:"Año (más recientes primero)",sort_size:"Tamaño",sort_kind:"Tipo",sort_added:"Recién añadidos",only_new:"solo no descargados",only_done:"solo descargados",all_types:"Todos los tipos",search_ph:"Buscar por título…",search_btn:"Buscar",watch_intro:"Contenedores que jellydl sync procesa periódicamente. Para añadir: elige «Observar» en una serie o un álbum.",sync_now:"Sincronizar ahora",jobs_intro:"Las descargas continúan en el demonio aunque cierres esta página. Un elemento solo se marca en el registro cuando el archivo está completo.",downloaded:"✓ descargado",not_downloaded:"no descargado",added:"añadido",download:"⬇ Descargar",unmark:"Desmarcar",mark:"Marcar",watch:"Observar",view:"Ver",open:"Abrir",load_now:"⬇ Descargar ahora",remove:"Quitar",not_found:"Nada encontrado.",loading:"Cargando…",no_playlists:"Sin listas de reproducción.",queue_empty:"La cola está vacía.",no_jobs:"Aún no hay descargas en esta sesión del demonio.",of_files:"archivos",already:"ya presentes",current:"actual:",state_queued:"en espera",state_running:"en curso",state_done:"listo",state_error:"Error",signed_in:"sesión iniciada en",not_signed_in:"sin sesión",daemon_running:"Demonio: en ejecución",settings_title:"Ajustes",settings_lang:"Idioma",settings_auto:"Automático (navegador/sistema)",settings_note:"«Automático» usa el idioma de tu navegador o sistema: alemán, English, русский, español, 中文 o саха. La elección se guarda en el navegador (localStorage).",detected:"Idioma detectado:",playlist:"Lista de reproducción"},
+zh:{meta_loading:"正在加载守护进程…",meta_unreachable:"守护进程不可达",nav_browse:"浏览",nav_search:"搜索",nav_playlists:"播放列表",nav_watch:"监视队列",nav_jobs:"下载",nav_settings:"设置",sort_name:"名称 A–Z",sort_name_desc:"名称 Z–A",sort_year:"年份（最新优先）",sort_size:"大小",sort_kind:"类型",sort_added:"最近添加",only_new:"仅未下载",only_done:"仅已下载",all_types:"所有类型",search_ph:"按标题搜索…",search_btn:"搜索",watch_intro:"由 jellydl sync 定期处理的容器。要添加：在剧集或专辑上选择“监视”。",sync_now:"立即同步",jobs_intro:"下载在守护进程中继续进行，即使关闭此页面也不会停止。文件完整后，项目才会在账本中标记。",downloaded:"✓ 已下载",not_downloaded:"未下载",added:"添加于",download:"⬇ 下载",unmark:"取消标记",mark:"标记",watch:"监视",view:"查看",open:"打开",load_now:"⬇ 立即下载",remove:"移除",not_found:"未找到结果。",loading:"加载中…",no_playlists:"没有播放列表。",queue_empty:"队列为空。",no_jobs:"此守护进程会话中尚无下载。",of_files:"个文件",already:"个已存在",current:"当前：",state_queued:"排队中",state_running:"进行中",state_done:"已完成",state_error:"错误",signed_in:"已登录",not_signed_in:"未登录",daemon_running:"守护进程：运行中",settings_title:"设置",settings_lang:"语言",settings_auto:"自动（浏览器/系统）",settings_note:"“自动”使用浏览器或系统语言：德语、English、русский、español、中文或 саха。选择保存在浏览器中（localStorage）。",detected:"检测到的语言：",playlist:"播放列表"},
+sah:{meta_loading:"Daemon ырбатылынны ыытыллы…",meta_unreachable:"Daemon киэргэллэммэт",nav_browse:"Тэргэм",nav_search:"Бөлөх",nav_playlists:"Плейлистар",nav_watch:"Көтүү",nav_jobs:"Түһэрүүлэр",nav_settings:"Төйбөлөр",sort_name:"Атыттан А–Я",sort_name_desc:"Атыттан Я–А",sort_year:"Сулдьа (салгыла)",sort_size:"Кээһи",sort_kind:"Түбэлтэ",sort_added:"Салала",only_new:"энээ түһэриллибэтэхтэри",only_done:"түһэриллибиттэри",all_types:"Бары түбэлтэлэр",search_ph:"Атын бөлөх …",search_btn:"Бөлөх",watch_intro:"Бу контейнердары jellydl sync үрдэ ааһар. Халла: серияны эбэтэр альбомну «Көрдө» диэн тыһыта.",sync_now:"Хайдахха синхронизациялаа",jobs_intro:"Түһэрүүлэр daemon-ҕа сылдьаллар, бу сирэй кутуллубут кээмэйдээх. Түһэриллибит item фаайл бүөн ааһынан Ledger-га тасгыланыар.",downloaded:"✓ түһэриллибит",not_downloaded:"түһэриллибэт",added:"салала",download:"⬇ Түһэр",unmark:"Тасгылааһыт",mark:"Тасгылаа",watch:"Көрдө",view:"Көрүү",open:"Аһа",load_now:"⬇ Хайдахха түһэр",remove:"Хойуута",not_found:"Билэ мөхтө.",loading:"Тэргэммит…",no_playlists:"Плейлистар суох.",queue_empty:"Көтүү көмүскэ.",no_jobs:"Бу daemon сессияттан түһэрүүлэр суох.",of_files:"фаайл",already:"энээ бар",current:"ахсын:",state_queued:"күттэ",state_running:"үлэлиир",state_done:"бүттэ",state_error:"Хатаа",signed_in:"кириһэр",not_signed_in:"кириһэр суох",daemon_running:"Daemon: үлэлиир",settings_title:"Төйбөлөр",settings_lang:"Тыл",settings_auto:"Автомаат (бүгүнүн тыла)",settings_note:"«Автомаат» браузерыҥ/систематыҥ тылын туһанар: немецкий, English, русский, español, 中文 эбэтэр саха. Түһэрэн көрдөрөрүн localStorage-га хаалла.",detected:"Анарыллыбыт тыл:",playlist:"Плейлист"}
+};
+var LANG_OPTS=[["auto","settings_auto"],["de","Deutsch"],["en","English"],["ru","Русский"],["es","Español"],["zh","中文"],["sah","Сахалыы"]];
+var langPref="auto", lang="de";
+function detectLang(){
+  var list=navigator.languages&&navigator.languages.length?navigator.languages:(navigator.language?[navigator.language]:[]);
+  for(var i=0;i<list.length;i++){var code=String(list[i]).toLowerCase().split("-")[0];
+    if(code==="de"||code==="en"||code==="ru"||code==="es"||code==="zh"||code==="sah"||code==="saka")return code==="saka"?"sah":code;}
+  return "en";
+}
+function t(k){return (STRINGS[lang]&&STRINGS[lang][k])||STRINGS.en[k]||k}
+function storedPref(){try{return localStorage.getItem("jellydl.lang")||"auto"}catch(e){return "auto"}}
+function applyLang(){
+  langPref=storedPref();lang=langPref==="auto"?detectLang():langPref;
+  document.documentElement.lang=lang;
+  document.querySelectorAll("[data-i18n]").forEach(function(el){el.textContent=t(el.dataset.i18n)});
+  document.querySelectorAll("[data-i18n-ph]").forEach(function(el){el.placeholder=t(el.dataset.i18nPh)});
+  document.querySelectorAll(".lang_select").forEach(function(sel){
+    sel.innerHTML=LANG_OPTS.map(function(o){return '<option value="'+o[0]+'">'+(o[0]==="auto"?t(o[1]):o[1])+'</option>'}).join("");
+    sel.value=langPref;
+  });
+  var d=document.getElementById("detected_lang");if(d)d.textContent=lang;
+  document.getElementById("meta").textContent=t("meta_loading");
+  rerender();
+}
+function rerender(){
+  if(view==="browse")renderBrowse();
+  else if(view==="search")renderInto(document.getElementById("search"),cur,function(i){return '<button data-act="watch" data-id="'+esc(i.id)+'">'+t("watch")+'</button>'});
+  else if(view==="playlists")refreshPlaylists();
+  else if(view==="watch")refreshWatch();
+  else if(view==="jobs")pollJobs();
+}
 var view="browse", crumb=[], cur=[], jobsTimer=null;
 function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
 function fmtSize(n){if(!n)return "";var u=["B","KiB","MiB","GiB"];while(n>=1024&&u.length>1){n=Math.round(n/102.4)/10;u.shift()}return n+" "+u[0]}
@@ -171,11 +216,11 @@ function fail(e){document.getElementById("err").textContent=e.message||String(e)
 function clearErr(){document.getElementById("err").textContent=""}
 async function req(p,method){var r=await fetch(p,{method:method||"GET"});var t=await r.text();var j;try{j=JSON.parse(t)}catch(e){}if(!r.ok)throw new Error((j&&j.error)||("HTTP "+r.status));return j}
 function post(p){return req(p,"POST")}
-function badge(i){return '<span class="badge'+(i.downloaded?" done":"")+'">'+(i.downloaded?"✓ heruntergeladen":"nicht geladen")+'</span>'}
-function sub(i){var parts=[];if(i.series)parts.push(i.series);if(i.season!=null&&i.number!=null)parts.push("S"+String(i.season).padStart(2,"0")+"E"+String(i.number).padStart(2,"0"));else if(i.year!=null)parts.push(i.year);if(i.size)parts.push(fmtSize(i.size));if(i.added)parts.push("hinzugefügt "+i.added.slice(0,10));return parts.join(" · ")}
+function badge(i){return '<span class="badge'+(i.downloaded?" done":"")+'">'+(i.downloaded?t("downloaded"):t("not_downloaded"))+'</span>'}
+function sub(i){var parts=[];if(i.series)parts.push(i.series);if(i.season!=null&&i.number!=null)parts.push("S"+String(i.season).padStart(2,"0")+"E"+String(i.number).padStart(2,"0"));else if(i.year!=null)parts.push(i.year);if(i.size)parts.push(fmtSize(i.size));if(i.added)parts.push(t("added")+" "+i.added.slice(0,10));return parts.join(" · ")}
 function actions(i,extra){
-  var html='<div class="row"><button class="primary" data-act="dl" data-id="'+esc(i.id)+'">⬇ Herunterladen</button>';
-  html+= i.downloaded ? '<button data-act="unmark" data-id="'+esc(i.id)+'">Abwählen</button>' : '<button data-act="mark" data-id="'+esc(i.id)+'">Markieren</button>';
+  var html='<div class="row"><button class="primary" data-act="dl" data-id="'+esc(i.id)+'">t("download")</button>';
+  html+= i.downloaded ? '<button data-act="unmark" data-id="'+esc(i.id)+'">'+t("unmark")+'</button>' : '<button data-act="mark" data-id="'+esc(i.id)+'">'+t("mark")+'</button>';
   if(extra)html+=extra;
   return html+'</div>';
 }
@@ -201,19 +246,19 @@ function sorted(items){
   return out;
 }
 function renderInto(el,items,extraFn){
-  if(!items||!items.length){el.innerHTML='<p class="muted">Nichts gefunden.</p>';return}
+  if(!items||!items.length){el.innerHTML='<p class="muted">'+t("not_found")+'</p>';return}
   el.innerHTML=sorted(items).map(function(i){return card(i,extraFn?extraFn(i):"")}).join("");
 }
 function refreshBrowse(){
   var el=document.getElementById("browse"), base=crumb.length?"/api/children?parent="+encodeURIComponent(crumb[crumb.length-1].id):"/api/libraries";
-  el.innerHTML='<p class="muted">Lade …</p>';
+  el.innerHTML='<p class="muted">'+t("loading")+'</p>';
   req(base).then(function(items){cur=items;renderBrowse()}).catch(fail);
 }
 function renderBrowse(){
   var extra=function(i){
-    if(i.kind==="Series"||i.kind==="MusicAlbum"||i.kind==="Movie"||i.kind==="Episode"||i.kind==="Audio")return '<button data-act="watch" data-id="'+esc(i.id)+'">Beobachten</button>';
-    if(i.kind==="Playlist")return '<button data-act="open" data-id="'+esc(i.id)+'">Ansehen</button>';
-    return '<button data-act="open" data-id="'+esc(i.id)+'">Öffnen</button>';
+    if(i.kind==="Series"||i.kind==="MusicAlbum"||i.kind==="Movie"||i.kind==="Episode"||i.kind==="Audio")return '<button data-act="watch" data-id="'+esc(i.id)+'">'+t("watch")+'</button>';
+    if(i.kind==="Playlist")return '<button data-act="open" data-id="'+esc(i.id)+'">'+t("view")+'</button>';
+    return '<button data-act="open" data-id="'+esc(i.id)+'">'+t("open")+'</button>';
   };
   renderInto(document.getElementById("browse"),cur,extra);
   document.getElementById("crumbs").innerHTML=crumb.map(function(c,idx){
@@ -221,31 +266,31 @@ function renderBrowse(){
   }).join(" ");
 }
 function refreshPlaylists(){
-  var el=document.getElementById("playlists");el.innerHTML='<p class="muted">Lade …</p>';
+  var el=document.getElementById("playlists");el.innerHTML='<p class="muted">'+t("loading")+'</p>';
   req("/api/playlists").then(function(items){
     el.innerHTML=items.map(function(i){
-      return '<div class="card item"><div><span class="badge">'+esc(i.kind)+'</span> '+badge(i)+'</div><div class="name">'+esc(i.name)+'</div><div class="sub">'+esc(sub(i))+'</div>'+actions(i,'<button data-act="open" data-id="'+esc(i.id)+'">Ansehen</button>')+'</div>';
-    }).join("")||'<p class="muted">Keine Playlists.</p>';
+      return '<div class="card item"><div><span class="badge">'+esc(i.kind)+'</span> '+badge(i)+'</div><div class="name">'+esc(i.name)+'</div><div class="sub">'+esc(sub(i))+'</div>'+actions(i,'<button data-act="open" data-id="'+esc(i.id)+'">'+t("view")+'</button>')+'</div>';
+    }).join("")||'<p class="muted">'+t("no_playlists")+'</p>';
   }).catch(fail);
 }
 function refreshWatch(){
-  var el=document.getElementById("watch");el.innerHTML='<p class="muted">Lade …</p>';
+  var el=document.getElementById("watch");el.innerHTML='<p class="muted">'+t("loading")+'</p>';
   req("/api/watched").then(function(d){
-    if(!d.watched||!d.watched.length){el.innerHTML='<p class="muted">Die Warteschlange ist leer.</p>';return}
+    if(!d.watched||!d.watched.length){el.innerHTML='<p class="muted">'+t("queue_empty")+'</p>';return}
     el.innerHTML=d.watched.map(function(id){
-      return '<div class="card item"><div class="name"><code>'+esc(id)+'</code></div><div class="row"><button class="primary" data-act="dl" data-id="'+esc(id)+'">⬇ Jetzt laden</button><button data-act="unwatch" data-id="'+esc(id)+'">Entfernen</button></div></div>';
+      return '<div class="card item"><div class="name"><code>'+esc(id)+'</code></div><div class="row"><button class="primary" data-act="dl" data-id="'+esc(id)+'">t("load_now")</button><button data-act="unwatch" data-id="'+esc(id)+'">t("remove")</button></div></div>';
     }).join("");
   }).catch(fail);
 }
 function renderJobs(jobs){
   var el=document.getElementById("jobs");
-  if(!jobs||!jobs.length){el.innerHTML='<p class="muted">Noch keine Downloads in dieser Daemon-Sitzung.</p>';return}
+  if(!jobs||!jobs.length){el.innerHTML='<p class="muted">'+t("no_jobs")+'</p>';return}
   el.innerHTML=jobs.map(function(j){
     var pct=j.total?Math.round(100*j.done/j.total):0;
     var cls=j.state==="error"?"err":(j.state==="done"?"done":"");
-    var label={queued:"wartet",running:"läuft",done:"fertig",error:"Fehler"}[j.state]||j.state;
+    var label=t("state_"+j.state)||j.state;
     return '<div class="card"><div style="display:flex;justify-content:space-between;gap:1rem"><b>'+esc(j.label)+'</b><span class="badge '+cls+'">'+label+'</span></div>'+
-      '<div class="sub muted">'+j.done+' von '+j.total+' Dateien'+(j.skipped?' · '+j.skipped+' schon da':'')+(j.current?' · aktuell: '+esc(j.current):'')+(j.total_bytes?' · '+fmtSize(j.bytes)+' von '+fmtSize(j.total_bytes):'')+'</div>'+
+      '<div class="sub muted">'+j.done+' / '+j.total+' '+t("of_files")+(j.skipped?' · '+j.skipped+' '+t("already"):'')+(j.current?' · '+t("current")+' '+esc(j.current):'')+(j.total_bytes?' · '+fmtSize(j.bytes)+' / '+fmtSize(j.total_bytes):'')+'</div>'+
       '<div class="bar" style="margin-top:.5rem"><i class="'+cls+'" style="width:'+pct+'%"></i></div>'+
       (j.error?'<div class="err">'+esc(j.error)+'</div>':'')+'</div>';
   }).join("");
@@ -261,20 +306,21 @@ function pollJobs(){
 function show(v){
   view=v;
   document.querySelectorAll("nav button").forEach(function(b){b.classList.toggle("on",b.dataset.view===v)});
-  ["browse","search","playlists","watch","jobs"].forEach(function(x){document.getElementById("view-"+x).hidden=x!==v});
+  ["browse","search","playlists","watch","jobs","settings"].forEach(function(x){document.getElementById("view-"+x).hidden=x!==v});
   if(v==="playlists")refreshPlaylists();
   if(v==="watch")refreshWatch();
   if(v==="jobs")pollJobs();
 }
 document.querySelectorAll("nav button").forEach(function(b){b.onclick=function(){show(b.dataset.view)}});
+document.querySelectorAll(".lang_select").forEach(function(sel){sel.onchange=function(){try{localStorage.setItem("jellydl.lang",sel.value)}catch(e){}applyLang()}});
 document.getElementById("sort").onchange=renderBrowse;
 document.getElementById("kind_filter").onchange=renderBrowse;
 document.getElementById("only_new").onchange=renderBrowse;
 document.getElementById("only_done").onchange=renderBrowse;
 document.getElementById("go").onclick=function(){
   var term=document.getElementById("q").value.trim();if(!term)return;
-  clearErr();document.getElementById("search").innerHTML='<p class="muted">Suche …</p>';
-  req("/api/search?term="+encodeURIComponent(term)).then(function(items){cur=items;renderInto(document.getElementById("search"),cur,function(i){return '<button data-act="watch" data-id="'+esc(i.id)+'">Beobachten</button>'})}).catch(fail);
+  clearErr();document.getElementById("search").innerHTML='<p class="muted">'+t("loading")+'</p>';
+  req("/api/search?term="+encodeURIComponent(term)).then(function(items){cur=items;renderInto(document.getElementById("search"),cur,function(i){return '<button data-act="watch" data-id="'+esc(i.id)+'">'+t("watch")+'</button>'})}).catch(fail);
 };
 document.getElementById("q").addEventListener("keydown",function(e){if(e.key==="Enter")document.getElementById("go").click()});
 document.getElementById("sync_now").onclick=function(){clearErr();post("/api/sync").then(function(r){pollJobs();show("jobs")}).catch(fail)};
@@ -287,7 +333,7 @@ document.body.addEventListener("click",function(e){
   var id=b.dataset.id, act=b.dataset.act;
   clearErr();
   if(act==="open"){
-    req("/api/children?parent="+encodeURIComponent(id)).then(function(items){crumb.push({id:id,name:b.closest(".item")?b.closest(".item").querySelector(".name").textContent:id});cur=items;renderBrowse();window.scrollTo(0,0)}).catch(function(err){if(String(err).indexOf("404")>=0){req("/api/playlist/"+encodeURIComponent(id)).then(function(items){crumb.push({id:id,name:"Playlist"});cur=items;renderBrowse()}).catch(fail)}else fail(err)});
+    req("/api/children?parent="+encodeURIComponent(id)).then(function(items){crumb.push({id:id,name:b.closest(".item")?b.closest(".item").querySelector(".name").textContent:id});cur=items;renderBrowse();window.scrollTo(0,0)}).catch(function(err){if(String(err).indexOf("404")>=0){req("/api/playlist/"+encodeURIComponent(id)).then(function(items){crumb.push({id:id,name:t("playlist")});cur=items;renderBrowse()}).catch(fail)}else fail(err)});
   }else if(act==="dl"){
     post("/api/download?id="+encodeURIComponent(id)).then(function(){show("jobs")}).catch(fail);
   }else if(act==="mark"||act==="unmark"){
@@ -298,12 +344,13 @@ document.body.addEventListener("click",function(e){
     post("/api/unwatch?id="+encodeURIComponent(id)).then(refreshWatch).catch(fail);
   }
 });
+applyLang();
 (async function(){
   try{
     var s=await req("/api/status"), c=await req("/api/config");
-    document.getElementById("meta").textContent="Daemon: running · version "+s.version+" · pid "+s.pid+" · "+(c.signed_in?"angemeldet bei "+c.server:"nicht angemeldet")+" · root "+(c.root||"—");
+    document.getElementById("meta").textContent=t("daemon_running")+" · version "+s.version+" · pid "+s.pid+" · "+(c.signed_in?t("signed_in")+" "+c.server:t("not_signed_in"))+" · root "+(c.root||"—");
     refreshBrowse();
-  }catch(e){document.getElementById("meta").textContent="Daemon nicht erreichbar";fail(e)}
+  }catch(e){document.getElementById("meta").textContent=t("meta_unreachable");fail(e)}
 })();
 </script></body></html>
 """
